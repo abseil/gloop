@@ -23,8 +23,10 @@
 #include <stdarg.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <iostream>
 #include <iterator>
@@ -35,12 +37,17 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <thread>  // NOLINT(build/c++11) for portability
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/config.h"  // IWYU pragma: keep
 #include "absl/container/internal/container_memory.h"
 #include "absl/hash/hash_testing.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/random/random.h"
 #include "absl/strings/cord.h"
@@ -50,8 +57,10 @@
 #include "benchmark/benchmark.h"
 #include "fuzztest/fuzztest.h"
 #include "gloop/util/gtl/interval.h"
+#include "gloop/util/intops/strong_int.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "tcmalloc/malloc_hook.h"
 
 namespace gtl {
 namespace {
@@ -1673,7 +1682,178 @@ TEST_F(IntervalSetTest, OutputReturnsOstreamRef) {
   return_type_is_a_ref(ss << v);
 }
 
-TEST_F(IntervalSetTest, HeterogeneousIntervals) {
+TEST_F(IntervalSetTest, HeterogeneousContainsPointAndRange) {
+  // Test IntervalSet<std::string>
+  {
+    IntervalSet<std::string> is;
+    is.Add("a", "c");
+    is.Add("e", "g");
+
+    absl::string_view a_sv = "a";
+    absl::string_view b_sv = "b";
+    absl::string_view c_sv = "c";
+    absl::string_view d_sv = "d";
+
+    std::string a_str = "a";
+    std::string b_str = "b";
+    std::string c_str = "c";
+
+    absl::Cord a_cord("a");
+    absl::Cord b_cord("b");
+
+    // Point Contains across string_view, std::string, absl::Cord, and literal
+    EXPECT_TRUE(is.Contains(a_sv));
+    EXPECT_TRUE(is.Contains(b_str));
+    EXPECT_TRUE(is.Contains(b_cord));
+    EXPECT_FALSE(is.Contains(c_sv));
+    EXPECT_TRUE(is.Contains("b"));
+
+    // Interval Contains across Interval<string_view>, Interval<std::string>,
+    // Interval<Cord>
+    EXPECT_TRUE(is.Contains(Interval<absl::string_view>("a", "b")));
+    EXPECT_TRUE(is.Contains(Interval<std::string>(a_str, c_str)));
+    EXPECT_TRUE(is.Contains(Interval<absl::Cord>(a_cord, b_cord)));
+    EXPECT_FALSE(is.Contains(Interval<absl::string_view>("a", "d")));
+
+    // 2-Argument Range Contains
+    EXPECT_TRUE(is.Contains(a_sv, b_sv));
+    EXPECT_TRUE(is.Contains("a", c_sv));
+    EXPECT_TRUE(is.Contains(a_str, b_str));
+    EXPECT_FALSE(is.Contains(a_sv, d_sv));
+  }
+
+  // Test IntervalSet<absl::Cord>
+  {
+    IntervalSet<absl::Cord> is_cord;
+    is_cord.Add(absl::Cord("a"), absl::Cord("c"));
+    is_cord.Add(absl::Cord("e"), absl::Cord("g"));
+
+    absl::string_view a_sv = "a";
+    absl::string_view b_sv = "b";
+    absl::string_view c_sv = "c";
+    absl::string_view d_sv = "d";
+
+    std::string b_str = "b";
+    absl::Cord a_cord("a");
+    absl::Cord b_cord("b");
+
+    // Point Contains across string_view, std::string, absl::Cord, and literal
+    EXPECT_TRUE(is_cord.Contains(b_sv));
+    EXPECT_TRUE(is_cord.Contains(b_str));
+    EXPECT_TRUE(is_cord.Contains(b_cord));
+    EXPECT_TRUE(is_cord.Contains("b"));
+    EXPECT_FALSE(is_cord.Contains(c_sv));
+
+    // Interval Contains across Interval<string_view>, Interval<std::string>,
+    // Interval<Cord>
+    EXPECT_TRUE(is_cord.Contains(Interval<absl::string_view>("a", "b")));
+    EXPECT_TRUE(is_cord.Contains(Interval<std::string>("a", "b")));
+    EXPECT_TRUE(is_cord.Contains(Interval<absl::Cord>(a_cord, b_cord)));
+    EXPECT_FALSE(is_cord.Contains(Interval<absl::string_view>("a", "d")));
+
+    // 2-Argument Range API for Cord works transparently
+    EXPECT_TRUE(is_cord.Contains("a", "b"));
+    EXPECT_TRUE(is_cord.Contains(a_sv, b_sv));
+    EXPECT_TRUE(is_cord.Contains(a_sv, b_str));
+    EXPECT_FALSE(is_cord.Contains(a_sv, d_sv));
+  }
+}
+
+TEST_F(IntervalSetTest, HeterogeneousFindPointAndRange) {
+  // Test IntervalSet<std::string>
+  {
+    IntervalSet<std::string> is;
+    is.Add("a", "c");
+
+    absl::string_view a = "a";
+    absl::string_view b = "b";
+    absl::string_view c = "c";
+
+    // Point Find
+    auto it_b = is.Find(b);
+    ASSERT_NE(it_b, is.end());
+    EXPECT_EQ(it_b->start(), "a");
+    EXPECT_EQ(it_b->limit(), "c");
+    EXPECT_EQ(is.Find(c), is.end());
+
+    // Interval Find
+    auto it_ab = is.Find(Interval<absl::string_view>("a", "b"));
+    ASSERT_NE(it_ab, is.end());
+    EXPECT_EQ(it_ab->start(), "a");
+    EXPECT_EQ(is.Find(Interval<absl::string_view>("c", "d")), is.end());
+
+    // 2-Argument Range Find
+    auto it_ab_args = is.Find(a, b);
+    ASSERT_NE(it_ab_args, is.end());
+    EXPECT_EQ(it_ab_args->start(), "a");
+  }
+
+  // Test IntervalSet<absl::Cord>
+  {
+    IntervalSet<absl::Cord> is_cord;
+    is_cord.Add(absl::Cord("a"), absl::Cord("c"));
+
+    absl::string_view b_sv = "b";
+    std::string b_str = "b";
+
+    // Find operations across string_view, std::string, and 2-arg range
+    auto it_b = is_cord.Find(b_sv);
+    ASSERT_NE(it_b, is_cord.end());
+    EXPECT_EQ(it_b->start(), absl::Cord("a"));
+
+    auto it_b_str = is_cord.Find(b_str);
+    ASSERT_NE(it_b_str, is_cord.end());
+
+    auto it_ab = is_cord.Find("a", "b");
+    ASSERT_NE(it_ab, is_cord.end());
+    EXPECT_EQ(it_ab->start(), absl::Cord("a"));
+  }
+}
+
+TEST_F(IntervalSetTest, HeterogeneousIntersectsInterval) {
+  IntervalSet<std::string> is;
+  is.Add("a", "c");
+
+  EXPECT_TRUE(is.IntersectsInterval(Interval<absl::string_view>("b", "d")));
+  EXPECT_FALSE(is.IntersectsInterval(Interval<absl::string_view>("c", "d")));
+}
+
+TEST_F(IntervalSetTest, HeterogeneousLowerAndUpperBound) {
+  IntervalSet<std::string> is;
+  is.Add("a", "c");
+  is.Add("e", "g");
+
+  absl::string_view b = "b";
+  absl::string_view d = "d";
+
+  // LowerBound
+  auto it_low_b = is.LowerBound(b);
+  ASSERT_NE(it_low_b, is.end());
+  EXPECT_EQ(it_low_b->start(), "a");
+  auto it_low_d = is.LowerBound(d);
+  ASSERT_NE(it_low_d, is.end());
+  EXPECT_EQ(it_low_d->start(), "e");
+
+  // UpperBound
+  auto it_up_b = is.UpperBound(b);
+  ASSERT_NE(it_up_b, is.end());
+  EXPECT_EQ(it_up_b->start(), "e");
+
+  // LowerBound/UpperBound with absl::Cord on IntervalSet<absl::Cord>
+  IntervalSet<absl::Cord> is_cord;
+  is_cord.Add(absl::Cord("a"), absl::Cord("c"));
+  is_cord.Add(absl::Cord("e"), absl::Cord("g"));
+
+  auto it_cord_low_b = is_cord.LowerBound(b);
+  ASSERT_NE(it_cord_low_b, is_cord.end());
+  EXPECT_EQ(it_cord_low_b->start(), absl::Cord("a"));
+
+  auto it_cord_up_b = is_cord.UpperBound(b);
+  ASSERT_NE(it_cord_up_b, is_cord.end());
+  EXPECT_EQ(it_cord_up_b->start(), absl::Cord("e"));
+}
+
+TEST_F(IntervalSetTest, HeterogeneousIsDisjoint) {
   IntervalSet<std::string> set;
   set.Add("a", "b");
   set.Add("g", "h");
@@ -1682,6 +1862,14 @@ TEST_F(IntervalSetTest, HeterogeneousIntervals) {
   EXPECT_FALSE(set.IsDisjoint(Interval<absl::string_view>("abc", "def")));
   EXPECT_FALSE(set.IsDisjoint(Interval<absl::string_view>("def", "ghi")));
 
+  // Empty heterogeneous interval starting inside ["a", "b") is still disjoint.
+  EXPECT_TRUE(set.IsDisjoint(Interval<absl::string_view>("ab", "a")));
+  EXPECT_FALSE(set.IntersectsInterval(Interval<absl::string_view>("ab", "a")));
+  EXPECT_TRUE(
+      set.IsDisjoint(Interval<absl::Cord>(absl::Cord("ab"), absl::Cord("a"))));
+  EXPECT_FALSE(set.IntersectsInterval(
+      Interval<absl::Cord>(absl::Cord("ab"), absl::Cord("a"))));
+
   EXPECT_TRUE(set.IsDisjoint(
       Interval<absl::Cord>(absl::Cord("bdc"), absl::Cord("def"))));
   EXPECT_FALSE(set.IsDisjoint(
@@ -1689,6 +1877,516 @@ TEST_F(IntervalSetTest, HeterogeneousIntervals) {
   EXPECT_FALSE(set.IsDisjoint(
       Interval<absl::Cord>(absl::Cord("def"), absl::Cord("ghi"))));
 }
+
+TEST_F(IntervalSetTest, ReferenceWrapperContainsAndFind) {
+  int a = 10, b = 20, d = 25;
+  IntervalSet<std::reference_wrapper<const int>> is;
+  is.Add(a, b);
+
+  // `std::reference_wrapper` is only constructible from lvalues.
+  EXPECT_TRUE(is.Contains(a, b));
+  EXPECT_FALSE(is.Contains(a, d));
+  EXPECT_NE(is.Find(a, b), is.end());
+  EXPECT_EQ(is.Find(a, d), is.end());
+}
+
+TEST_F(IntervalSetTest, BracedInitListOperations) {
+  IntervalSet<std::pair<int, int>> is;
+  is.Add({1, 0}, {5, 0});
+  is.Add({10, 0}, {15, 0});
+
+  // 1-arg and 2-arg Contains
+  EXPECT_TRUE(is.Contains({2, 0}));
+  EXPECT_FALSE(is.Contains({6, 0}));
+  EXPECT_TRUE(is.Contains({1, 0}, {3, 0}));
+  EXPECT_FALSE(is.Contains({1, 0}, {6, 0}));
+
+  // 1-arg and 2-arg Find
+  EXPECT_NE(is.Find({2, 0}), is.end());
+  EXPECT_EQ(is.Find({6, 0}), is.end());
+  EXPECT_NE(is.Find({1, 0}, {3, 0}), is.end());
+  EXPECT_EQ(is.Find({1, 0}, {6, 0}), is.end());
+
+  // LowerBound and UpperBound
+  EXPECT_NE(is.LowerBound({2, 0}), is.end());
+  EXPECT_NE(is.UpperBound({2, 0}), is.end());
+
+  // Nested-brace calls resolve to Interval<T> without ambiguity.
+  IntervalSet<int> ints({{}, 5});
+  EXPECT_THAT(ints, ElementsAre(Interval<int>(0, 5)));
+  ints.Add({{}, 7});
+  EXPECT_THAT(ints, ElementsAre(Interval<int>(0, 7)));
+  EXPECT_TRUE(ints.Contains({{}, 5}));
+  ints.Difference({{}, 2});
+  EXPECT_THAT(ints, ElementsAre(Interval<int>(2, 7)));
+
+  IntervalSet<std::pair<int, int>> pairs;
+  pairs.Add({{1, 0}, {2, 0}});
+  EXPECT_TRUE(pairs.Contains({{1, 0}, {2, 0}}));
+  EXPECT_FALSE(pairs.Contains({{1, 0}, {3, 0}}));
+}
+
+TEST_F(IntervalSetTest, HeterogeneousMixedEndpoints) {
+  IntervalSet<std::string> is;
+  is.Add("a", "c");
+  EXPECT_TRUE(is.Contains("a", absl::string_view("b")));
+  EXPECT_TRUE(is.Contains(absl::string_view("a"), absl::Cord("b")));
+  EXPECT_FALSE(is.Contains(absl::string_view("a"), absl::Cord("d")));
+  EXPECT_NE(is.Find(absl::Cord("a"), "c"), is.end());
+
+  IntervalSet<absl::Cord> is_cord;
+  is_cord.Add(absl::Cord("a"), absl::Cord("c"));
+  EXPECT_NE(is_cord.Find(std::string("a"), absl::string_view("b")),
+            is_cord.end());
+  EXPECT_NE(is_cord.Find("a", absl::Cord("b")), is_cord.end());
+  EXPECT_EQ(is_cord.Find("a", absl::Cord("d")), is_cord.end());
+}
+
+TEST_F(IntervalSetTest, HeterogeneousEmptyRangeProbe) {
+  IntervalSet<std::string> is;
+  is.Add("a", "z");
+  EXPECT_FALSE(is.Contains("c", "a"));
+  EXPECT_EQ(is.Find("c", "a"), is.end());
+  EXPECT_FALSE(is.Contains("c", "c"));
+  EXPECT_EQ(is.Find("c", "c"), is.end());
+  EXPECT_FALSE(is.Contains(absl::Cord("c"), absl::string_view("a")));
+  EXPECT_FALSE(is.Contains(Interval<absl::string_view>("c", "a")));
+  EXPECT_EQ(is.Find(Interval<absl::string_view>("c", "a")), is.end());
+}
+
+TEST_F(IntervalSetTest, CStringEndpointsCompareByValue) {
+  // Lay out "c" before "a" in memory so address order opposes lexicographic
+  // order.
+  const char const_buf[] = "c\0a";
+  const char* const_c = const_buf;
+  const char* const_a = const_buf + 2;
+  ASSERT_LT(const_c, const_a);
+
+  char mut_buf[] = "c\0a";
+  char* mut_c = mut_buf;
+  char* mut_a = mut_buf + 2;
+  ASSERT_LT(mut_c, mut_a);
+
+  struct InvertedArrays {
+    char c[2] = "c";
+    char a[2] = "a";
+  };
+  InvertedArrays mut_arr;
+  const InvertedArrays const_arr;
+  ASSERT_LT(static_cast<const char*>(mut_arr.c),
+            static_cast<const char*>(mut_arr.a));
+  ASSERT_LT(static_cast<const char*>(const_arr.c),
+            static_cast<const char*>(const_arr.a));
+
+  auto check_by_value = [](const auto& set, auto&& a, auto&& c) {
+    EXPECT_TRUE(set.Contains(a, c));
+    EXPECT_NE(set.Find(a, c), set.end());
+    EXPECT_FALSE(set.Contains(c, a));
+    EXPECT_EQ(set.Find(c, a), set.end());
+  };
+
+  IntervalSet<std::string> is;
+  is.Add("a", "c");
+  check_by_value(is, const_a, const_c);
+  check_by_value(is, mut_a, mut_c);
+  check_by_value(is, mut_arr.a, mut_arr.c);
+  check_by_value(is, const_arr.a, const_arr.c);
+
+  IntervalSet<absl::Cord> is_cord;
+  is_cord.Add(absl::Cord("a"), absl::Cord("c"));
+  check_by_value(is_cord, const_a, const_c);
+  check_by_value(is_cord, mut_a, mut_c);
+  check_by_value(is_cord, mut_arr.a, mut_arr.c);
+  check_by_value(is_cord, const_arr.a, const_arr.c);
+
+  // Non-transparent `IntervalSet<const char*>` compares by address.
+  IntervalSet<const char*> ptr_set;
+  ptr_set.Add(const_c, const_a);
+  EXPECT_TRUE(ptr_set.Contains(const_c));
+  EXPECT_TRUE(ptr_set.Contains(const_c, const_a));
+  EXPECT_FALSE(ptr_set.Contains(const_a, const_c));
+  EXPECT_TRUE(ptr_set.Contains(Interval<const char*>(const_c, const_a)));
+  EXPECT_FALSE(ptr_set.Contains(Interval<const char*>(const_a, const_c)));
+  EXPECT_FALSE(ptr_set.IsDisjoint(Interval<const char*>(const_c, const_a)));
+  EXPECT_TRUE(ptr_set.IsDisjoint(Interval<const char*>(const_a, const_c)));
+}
+
+// Counts heap allocations made on the constructing thread via tcmalloc hooks.
+class ThreadAllocationCounter {
+ public:
+  ThreadAllocationCounter() {
+    tid_ = std::this_thread::get_id();
+    count_.store(0, std::memory_order_relaxed);
+    installed_ = tcmalloc::MallocHook::AddNewHook(&NewHook);
+  }
+  ~ThreadAllocationCounter() {
+    if (installed_) {
+      CHECK(tcmalloc::MallocHook::RemoveNewHook(&NewHook));
+    }
+  }
+  int64_t Reset() { return count_.exchange(0, std::memory_order_relaxed); }
+  int64_t count() const { return count_.load(std::memory_order_relaxed); }
+  bool installed() const { return installed_; }
+
+ private:
+  static void NewHook(const tcmalloc::MallocHook::NewInfo&) {
+    if (std::this_thread::get_id() == tid_) {
+      count_.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
+  static inline std::thread::id tid_;
+  static inline std::atomic<int64_t> count_{0};
+  bool installed_ = false;
+};
+
+TEST_F(IntervalSetTest, HeterogeneousLookupNoAllocation) {
+#if defined(ABSL_HAVE_ADDRESS_SANITIZER) || \
+    defined(ABSL_HAVE_MEMORY_SANITIZER) ||  \
+    defined(ABSL_HAVE_THREAD_SANITIZER) ||  \
+    defined(ABSL_HAVE_HWADDRESS_SANITIZER)
+  GTEST_SKIP() << "Sanitizers do not invoke tcmalloc::MallocHook.";
+#endif
+  ThreadAllocationCounter allocs;
+  if (!allocs.installed()) {
+    GTEST_SKIP() << "tcmalloc::MallocHook is unavailable.";
+  }
+  // Confirm the active allocator invokes MallocHook before asserting zero.
+  {
+    std::string probe(256, 'x');
+    benchmark::DoNotOptimize(probe.data());
+  }
+  if (allocs.Reset() == 0) {
+    GTEST_SKIP() << "Active allocator does not invoke tcmalloc::MallocHook.";
+  }
+
+  const std::string low(256, 'a');
+  const std::string mid(256, 'b');
+  const std::string high(256, 'c');
+  const absl::string_view low_sv(low);
+  const absl::string_view mid_sv(mid);
+  const absl::string_view high_sv(high);
+  const char* low_cstr = low.c_str();
+  const char* mid_cstr = mid.c_str();
+  const char* high_cstr = high.c_str();
+  const absl::Cord low_cord(low);
+  const absl::Cord mid_cord(mid);
+  const absl::Cord high_cord(high);
+
+  const Interval<std::string> str_interval(low, high);
+  const Interval<absl::string_view> sv_interval(low_sv, high_sv);
+  const Interval<absl::Cord> cord_interval(low_cord, high_cord);
+
+  IntervalSet<std::string> str_set;
+  str_set.Add(low, high);
+  IntervalSet<absl::Cord> cord_set;
+  cord_set.Add(low_cord, high_cord);
+  IntervalSet<int> int_set;
+  int_set.Add(0, 10);
+  IntervalSet<std::pair<int, int>> pair_set;
+  pair_set.Add({1, 0}, {5, 0});
+
+  allocs.Reset();
+  EXPECT_TRUE(str_set.Contains(mid_sv));
+  EXPECT_TRUE(str_set.Contains(mid_cstr));
+  EXPECT_TRUE(str_set.Contains(mid_cord));
+  EXPECT_TRUE(str_set.Contains(sv_interval));
+  EXPECT_TRUE(str_set.Contains(cord_interval));
+  EXPECT_TRUE(str_set.Contains(low_sv, high_sv));
+  EXPECT_TRUE(str_set.Contains(low_cstr, high_cstr));
+  EXPECT_TRUE(str_set.Contains(low_cstr, high_cord));
+  EXPECT_NE(str_set.Find(mid_sv), str_set.end());
+  EXPECT_NE(str_set.Find(mid_cstr), str_set.end());
+  EXPECT_NE(str_set.Find(mid_cord), str_set.end());
+  EXPECT_NE(str_set.Find(sv_interval), str_set.end());
+  EXPECT_NE(str_set.Find(low_sv, high_sv), str_set.end());
+  EXPECT_NE(str_set.Find(low_cstr, high_cstr), str_set.end());
+  EXPECT_NE(str_set.LowerBound(mid_sv), str_set.end());
+  EXPECT_NE(str_set.LowerBound(mid_cstr), str_set.end());
+  EXPECT_EQ(str_set.UpperBound(high_sv), str_set.end());
+  EXPECT_EQ(str_set.UpperBound(high_cstr), str_set.end());
+  EXPECT_FALSE(str_set.IsDisjoint(sv_interval));
+  EXPECT_TRUE(str_set.IntersectsInterval(sv_interval));
+  EXPECT_EQ(allocs.Reset(), 0);
+
+  EXPECT_TRUE(cord_set.Contains(mid));
+  EXPECT_TRUE(cord_set.Contains(mid_sv));
+  EXPECT_TRUE(cord_set.Contains(mid_cstr));
+  EXPECT_TRUE(cord_set.Contains(str_interval));
+  EXPECT_TRUE(cord_set.Contains(sv_interval));
+  EXPECT_TRUE(cord_set.Contains(low_sv, high));
+  EXPECT_NE(cord_set.Find(low_cstr, high_sv), cord_set.end());
+  EXPECT_NE(cord_set.LowerBound(mid_sv), cord_set.end());
+  EXPECT_EQ(cord_set.UpperBound(high_sv), cord_set.end());
+  EXPECT_FALSE(cord_set.IsDisjoint(sv_interval));
+  EXPECT_TRUE(cord_set.IntersectsInterval(sv_interval));
+  EXPECT_EQ(allocs.Reset(), 0);
+
+  // Nested-brace calls bind to Interval<T>, not a temporary IntervalSet<T>.
+  EXPECT_TRUE(int_set.Contains({{}, 5}));
+  EXPECT_TRUE(pair_set.Contains({{1, 0}, {5, 0}}));
+  EXPECT_EQ(allocs.count(), 0);
+}
+
+// Converts implicitly to `std::string`, but compares in reverse order.
+struct ReverseOrderedString {
+  std::string value;
+  operator std::string() const { return value; }  // NOLINT
+  friend bool operator<(const ReverseOrderedString& a, const std::string& b) {
+    return a.value > b;
+  }
+  friend bool operator<(const std::string& a, const ReverseOrderedString& b) {
+    return a > b.value;
+  }
+};
+
+struct CountingStringViewWrapper {
+  std::string value;
+  int* conversions;
+  operator absl::string_view() const {  // NOLINT
+    ++*conversions;
+    return value;
+  }
+};
+
+struct ConvertibleToStringInterval {
+  std::string start;
+  std::string limit;
+  operator Interval<std::string>() const {  // NOLINT
+    return Interval<std::string>(start, limit);
+  }
+};
+
+struct DerivedStringInterval : Interval<std::string> {
+  using Interval<std::string>::Interval;
+};
+
+struct DerivedStringIntervalSet : IntervalSet<std::string> {
+  using IntervalSet<std::string>::IntervalSet;
+};
+
+struct ConvertibleToConstCharPtr {
+  const char* ptr;
+  operator const char*() const { return ptr; }  // NOLINT
+};
+
+TEST_F(IntervalSetTest, HeterogeneousOverloadResolutionEdgeCases) {
+  IntervalSet<std::string> is;
+  is.Add("a-", "a0");
+
+  // Types converting to `std::string` with a different ordering convert via the
+  // non-template `const std::string&` overload and keep bytewise ordering.
+  ReverseOrderedString probe{"a/b"};
+  ASSERT_TRUE(probe < std::string("a-"));
+  ASSERT_FALSE(std::string("a-") < probe);
+  EXPECT_TRUE(is.Contains(probe));
+  EXPECT_NE(is.Find(probe), is.end());
+  EXPECT_NE(is.LowerBound(probe), is.end());
+  EXPECT_EQ(is.UpperBound(probe), is.end());
+  EXPECT_TRUE(is.Contains(ReverseOrderedString{"a."}, probe));
+  EXPECT_FALSE(is.Contains(ReverseOrderedString{"z"}));
+
+  // `std::cref` falls through to `const std::string&`.
+  std::string key = "a/b";
+  EXPECT_TRUE(is.Contains(std::cref(key)));
+  EXPECT_NE(is.Find(std::cref(key)), is.end());
+  EXPECT_NE(is.LowerBound(std::cref(key)), is.end());
+  EXPECT_EQ(is.UpperBound(std::cref(key)), is.end());
+
+  // Subclasses and types convertible to `Interval<std::string>` still bind.
+  DerivedStringInterval sub_interval("a-", "a/");
+  EXPECT_TRUE(is.Contains(sub_interval));
+  EXPECT_NE(is.Find(sub_interval), is.end());
+  EXPECT_FALSE(is.IsDisjoint(sub_interval));
+  EXPECT_TRUE(is.IntersectsInterval(sub_interval));
+
+  DerivedStringIntervalSet sub_set;
+  sub_set.Add("a-", "a/");
+  EXPECT_TRUE(is.Contains(sub_set));
+
+  ConvertibleToStringInterval conv_interval{"a-", "a/"};
+  EXPECT_TRUE(is.Contains(conv_interval));
+  EXPECT_NE(is.Find(conv_interval), is.end());
+  EXPECT_FALSE(is.IsDisjoint(conv_interval));
+  EXPECT_TRUE(is.IntersectsInterval(conv_interval));
+
+  // Wrappers convertible to `absl::string_view` are normalized once per call.
+  IntervalSet<std::string> big;
+  for (int i = 0; i < 64; ++i) {
+    big.Add(absl::StrCat("k", i * 2), absl::StrCat("k", i * 2 + 1));
+  }
+  int conversions = 0;
+  CountingStringViewWrapper target{"k50", &conversions};
+  EXPECT_TRUE(big.Contains(target));
+  EXPECT_EQ(conversions, 1);
+  conversions = 0;
+  EXPECT_NE(big.Find(target), big.end());
+  EXPECT_EQ(conversions, 1);
+  conversions = 0;
+  EXPECT_NE(big.LowerBound(target), big.end());
+  EXPECT_EQ(conversions, 1);
+  conversions = 0;
+  EXPECT_NE(big.UpperBound(target), big.end());
+  EXPECT_EQ(conversions, 1);
+  conversions = 0;
+  CountingStringViewWrapper limit{"k51", &conversions};
+  EXPECT_TRUE(big.Contains(target, limit));
+  EXPECT_EQ(conversions, 2);
+}
+
+// Detection traits for compile-time checks of which lookups are callable.
+template <typename Set, typename A, typename B, typename = void>
+struct HasRangeContains : std::false_type {};
+template <typename Set, typename A, typename B>
+struct HasRangeContains<
+    Set, A, B,
+    std::void_t<decltype(std::declval<const Set&>().Contains(
+        std::declval<A>(), std::declval<B>()))>> : std::true_type {};
+
+template <typename Set, typename A, typename B, typename = void>
+struct HasRangeFind : std::false_type {};
+template <typename Set, typename A, typename B>
+struct HasRangeFind<Set, A, B,
+                    std::void_t<decltype(std::declval<const Set&>().Find(
+                        std::declval<A>(), std::declval<B>()))>>
+    : std::true_type {};
+
+template <typename Set, typename K, typename = void>
+struct HasContains : std::false_type {};
+template <typename Set, typename K>
+struct HasContains<Set, K,
+                   std::void_t<decltype(std::declval<const Set&>().Contains(
+                       std::declval<const K&>()))>> : std::true_type {};
+
+template <typename Set, typename K, typename = void>
+struct HasFind : std::false_type {};
+template <typename Set, typename K>
+struct HasFind<Set, K,
+               std::void_t<decltype(std::declval<const Set&>().Find(
+                   std::declval<const K&>()))>> : std::true_type {};
+
+template <typename Set, typename I, typename = void>
+struct HasIsDisjoint : std::false_type {};
+template <typename Set, typename I>
+struct HasIsDisjoint<Set, I,
+                     std::void_t<decltype(std::declval<const Set&>().IsDisjoint(
+                         std::declval<const I&>()))>> : std::true_type {};
+
+template <typename Set, typename I, typename = void>
+struct HasIntersectsInterval : std::false_type {};
+template <typename Set, typename I>
+struct HasIntersectsInterval<
+    Set, I,
+    std::void_t<decltype(std::declval<const Set&>().IntersectsInterval(
+        std::declval<const I&>()))>> : std::true_type {};
+
+template <typename Set, typename K, typename = void>
+struct HasLowerBound : std::false_type {};
+template <typename Set, typename K>
+struct HasLowerBound<Set, K,
+                     std::void_t<decltype(std::declval<const Set&>().LowerBound(
+                         std::declval<const K&>()))>> : std::true_type {};
+
+template <typename Set, typename K, typename = void>
+struct HasUpperBound : std::false_type {};
+template <typename Set, typename K>
+struct HasUpperBound<Set, K,
+                     std::void_t<decltype(std::declval<const Set&>().UpperBound(
+                         std::declval<const K&>()))>> : std::true_type {};
+
+template <typename Set, typename = void>
+struct HasEmptyBraceContains : std::false_type {};
+template <typename Set>
+struct HasEmptyBraceContains<
+    Set, std::void_t<decltype(std::declval<const Set&>().Contains({}))>>
+    : std::true_type {};
+
+DEFINE_STRONG_INT_TYPE(RangeLookupInt, int64_t);
+
+// For non-transparent `T`, two-argument lookups require endpoints that are
+// implicitly convertible to `T`.
+static_assert(!HasRangeContains<IntervalSet<RangeLookupInt>, int, int>::value);
+static_assert(!HasRangeFind<IntervalSet<RangeLookupInt>, int, int>::value);
+static_assert(HasRangeContains<IntervalSet<RangeLookupInt>, RangeLookupInt,
+                               RangeLookupInt>::value);
+static_assert(HasRangeFind<IntervalSet<RangeLookupInt>, RangeLookupInt,
+                           RangeLookupInt>::value);
+static_assert(HasRangeContains<IntervalSet<int64_t>, int, int>::value);
+
+// CTAD with string literals of different lengths (or with `const char*`
+// arguments) deduces `Interval<const char*>`, whose endpoints compare by
+// address. (Same-length literals deduce `Interval<char[N]>`, which cannot be
+// constructed.)
+static_assert(
+    std::is_same_v<decltype(Interval("a", "cd")), Interval<const char*>>);
+using StringIntervalSet = IntervalSet<std::string>;
+using CordIntervalSet = IntervalSet<absl::Cord>;
+using StringViewIntervalSet = IntervalSet<absl::string_view>;
+
+static_assert(!HasContains<StringIntervalSet, Interval<const char*>>::value);
+static_assert(!HasFind<StringIntervalSet, Interval<const char*>>::value);
+static_assert(!HasIsDisjoint<StringIntervalSet, Interval<const char*>>::value);
+static_assert(
+    !HasIntersectsInterval<StringIntervalSet, Interval<const char*>>::value);
+static_assert(!HasContains<StringIntervalSet, Interval<char*>>::value);
+static_assert(!HasFind<StringIntervalSet, Interval<char*>>::value);
+static_assert(!HasIsDisjoint<StringIntervalSet, Interval<char*>>::value);
+static_assert(
+    !HasIntersectsInterval<StringIntervalSet, Interval<char*>>::value);
+static_assert(!HasContains<StringIntervalSet,
+                           Interval<ConvertibleToConstCharPtr>>::value);
+static_assert(!HasIsDisjoint<StringIntervalSet,
+                             Interval<ConvertibleToConstCharPtr>>::value);
+
+static_assert(!HasContains<CordIntervalSet, Interval<const char*>>::value);
+static_assert(!HasFind<CordIntervalSet, Interval<const char*>>::value);
+static_assert(!HasIsDisjoint<CordIntervalSet, Interval<const char*>>::value);
+static_assert(
+    !HasIntersectsInterval<CordIntervalSet, Interval<const char*>>::value);
+static_assert(!HasContains<CordIntervalSet, Interval<char*>>::value);
+static_assert(!HasFind<CordIntervalSet, Interval<char*>>::value);
+static_assert(!HasIsDisjoint<CordIntervalSet, Interval<char*>>::value);
+static_assert(!HasIntersectsInterval<CordIntervalSet, Interval<char*>>::value);
+
+static_assert(
+    HasContains<StringIntervalSet, Interval<absl::string_view>>::value);
+static_assert(
+    HasContains<StringIntervalSet, Interval<std::string_view>>::value);
+static_assert(HasFind<StringIntervalSet, Interval<absl::string_view>>::value);
+static_assert(
+    HasIsDisjoint<StringIntervalSet, Interval<absl::string_view>>::value);
+static_assert(HasIntersectsInterval<StringIntervalSet,
+                                    Interval<absl::string_view>>::value);
+static_assert(HasContains<CordIntervalSet, Interval<std::string_view>>::value);
+
+// `IntervalSet<absl::string_view>` is not transparent.
+static_assert(!HasContains<StringViewIntervalSet, absl::Cord>::value);
+static_assert(!HasContains<StringViewIntervalSet, Interval<absl::Cord>>::value);
+static_assert(!HasLowerBound<StringViewIntervalSet, absl::Cord>::value);
+
+// Point lookups reject unrelated types and intervals via SFINAE, and `{}`
+// remains ambiguous across the `T`, `Interval<T>`, and `IntervalSet<T>` forms.
+static_assert(!HasContains<StringIntervalSet, int>::value);
+static_assert(!HasFind<StringIntervalSet, int>::value);
+static_assert(!HasLowerBound<StringIntervalSet, int>::value);
+static_assert(!HasUpperBound<StringIntervalSet, int>::value);
+static_assert(!HasEmptyBraceContains<StringIntervalSet>::value);
+static_assert(!HasLowerBound<StringIntervalSet, Interval<std::string>>::value);
+static_assert(
+    !HasLowerBound<StringIntervalSet, Interval<absl::string_view>>::value);
+static_assert(!HasUpperBound<StringIntervalSet, Interval<std::string>>::value);
+static_assert(
+    !HasUpperBound<StringIntervalSet, Interval<absl::string_view>>::value);
+static_assert(HasLowerBound<StringIntervalSet, absl::string_view>::value);
+static_assert(HasUpperBound<StringIntervalSet, absl::string_view>::value);
+static_assert(!HasContains<CordIntervalSet, std::nullptr_t>::value);
+static_assert(HasContains<StringIntervalSet, std::nullptr_t>::value ==
+              std::is_convertible_v<std::nullptr_t, std::string>);
+
+// For non-transparent `T`, comparing pointers is the intended semantics.
+static_assert(
+    HasContains<IntervalSet<const char*>, Interval<const char*>>::value);
+static_assert(
+    HasIsDisjoint<IntervalSet<const char*>, Interval<const char*>>::value);
 
 struct NotOstreamable {
   bool operator<(const NotOstreamable& other) const { return false; }

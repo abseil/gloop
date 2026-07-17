@@ -44,6 +44,16 @@
 // implementation does not call Interval<T>::Length(), so a difference operator
 // (operator-()) is not necessary.
 //
+// For `std::string` and `absl::Cord`, lookup methods (`Contains`, `Find`,
+// `LowerBound`, `UpperBound`, `IsDisjoint`, and `IntersectsInterval`) support
+// heterogeneous lookup without constructing a `T`. Point and two-argument range
+// lookups accept `absl::Cord` and types implicitly convertible to
+// `absl::string_view` (excluding `std::nullptr_t`). Interval lookups accept
+// `Interval<U>` for `std::string`, `absl::Cord`, `absl::string_view`, and
+// `std::string_view`; `Interval<const char*>` is rejected because its endpoints
+// compare by address (use `Interval<absl::string_view>` or the two-argument
+// overloads instead).
+//
 // IntervalSet has constant-time move operations.
 //
 // This class is thread-compatible if T is thread-compatible. (See
@@ -77,6 +87,7 @@
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -85,6 +96,8 @@
 #include "absl/container/btree_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/strings/cord.h"
+#include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "gloop/util/gtl/container_logging.h"
 #include "gloop/util/gtl/heterogeneous_lookup.h"
@@ -93,6 +106,49 @@
 namespace gtl {
 namespace internal_interval_set {
 struct UtilMemoryAccess;
+
+template <typename T>
+inline constexpr bool kIsTransparentKey =
+    gtl::IsTransparent<internal_interval::AllowHeterogeneousLookup<T>>::value;
+
+// True if `K` is `absl::Cord` or implicitly convertible to `absl::string_view`
+// (excluding `std::nullptr_t`).
+template <typename K>
+inline constexpr bool kIsStringLikeKey =
+    std::is_same_v<K, absl::Cord> ||
+    (std::is_convertible_v<const K&, absl::string_view> &&
+     !std::is_null_pointer_v<K>);
+
+template <typename T, typename U>
+inline constexpr bool kIsHeterogeneousKey =
+    kIsTransparentKey<T> && !std::is_same_v<U, T> && kIsStringLikeKey<U>;
+
+// Restricts heterogeneous `Interval<U>` probes to types with value semantics
+// (excluding raw char pointers and wrappers that convert to them).
+template <typename T, typename U>
+inline constexpr bool kIsHeterogeneousIntervalKey =
+    kIsTransparentKey<T> && !std::is_same_v<U, T> &&
+    (std::is_same_v<U, std::string> || std::is_same_v<U, absl::Cord> ||
+     std::is_same_v<U, absl::string_view> ||
+     std::is_same_v<U, std::string_view>);
+
+template <typename T, typename U1, typename U2>
+inline constexpr bool kIsHeterogeneousRange =
+    kIsTransparentKey<T> && !(std::is_same_v<U1, T> && std::is_same_v<U2, T>) &&
+    kIsStringLikeKey<U1> && kIsStringLikeKey<U2>;
+
+// Normalizes a heterogeneous string-like key to `const absl::Cord&` or
+// `absl::string_view` so callers pay any conversion/length scan once.
+template <typename K>
+decltype(auto) NormalizeHeterogeneousKey(const K& k) {
+  if constexpr (std::is_same_v<K, absl::Cord>) {
+    return (k);
+  } else {
+    absl::string_view view = k;
+    return view;
+  }
+}
+
 }  // namespace internal_interval_set
 
 template <typename T, typename Allocator = std::allocator<Interval<T>>>
@@ -104,10 +160,17 @@ class IntervalSet {
   static_assert(std::is_copy_assignable_v<T>,
                 "IntervalSet requires a copy-assignable type");
 
-  template <class U>
-  using key_arg =
-      HeterogeneousLookupKeyArg<U, T,
-                                internal_interval::AllowHeterogeneousLookup<T>>;
+  template <typename U>
+  using EnableIfHeterogeneousKey =
+      std::enable_if_t<internal_interval_set::kIsHeterogeneousKey<T, U>>;
+
+  template <typename U>
+  using EnableIfHeterogeneousIntervalKey = std::enable_if_t<
+      internal_interval_set::kIsHeterogeneousIntervalKey<T, U>>;
+
+  template <typename U1, typename U2>
+  using EnableIfHeterogeneousRange =
+      std::enable_if_t<internal_interval_set::kIsHeterogeneousRange<T, U1, U2>>;
 
   struct IntervalLess {
     using is_transparent = void;
@@ -181,7 +244,7 @@ class IntervalSet {
 
   // Adds the interval [start, limit) to this IntervalSet. Adding the empty
   // interval has no effect.
-  template <typename U1, typename U2>
+  template <typename U1 = T, typename U2 = T>
   void Add(ConvertibleToT<U1>&& start, ConvertibleToT<U2>&& limit) {
     AddImpl(MaybeT(std::forward<U1>(start)), MaybeT(std::forward<U2>(limit)));
   }
@@ -195,7 +258,15 @@ class IntervalSet {
 
   // Returns true if any interval in this IntervalSet contains the indicated
   // value.
-  bool Contains(const T& value) const;
+  bool Contains(const T& value) const {
+    return FindPointImpl(value) != intervals_.end();
+  }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousKey<U>>
+  bool Contains(const U& value) const {
+    return FindPointImpl(internal_interval_set::NormalizeHeterogeneousKey(
+               value)) != intervals_.end();
+  }
 
   // Returns true if there is some interval in this IntervalSet that wholly
   // contains the given interval. An interval O "wholly contains" a non-empty
@@ -207,7 +278,14 @@ class IntervalSet {
   //   Assume an IntervalSet containing the entries { [10,20), [30,40) }.
   //   Contains(Interval(15, 16)) returns true, because [10,20) contains
   //   [15,16). However, Contains(Interval(15, 35)) returns false.
-  bool Contains(const Interval<T>& interval) const;
+  bool Contains(const Interval<T>& interval) const {
+    return Find(interval) != intervals_.end();
+  }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousIntervalKey<U>>
+  bool Contains(const Interval<U>& interval) const {
+    return Find(interval) != intervals_.end();
+  }
 
   // Returns true if for each interval in "other", there is some (possibly
   // different) interval in this IntervalSet which wholly contains it. See
@@ -221,8 +299,15 @@ class IntervalSet {
 
   // Returns true if there is some interval in this IntervalSet that wholly
   // contains the interval [start, limit). See Contains(const Interval<T>&).
+  // For `std::string` and `absl::Cord`, `start` and `limit` may have different
+  // string-like types.
   bool Contains(const T& start, const T& limit) const {
-    return Contains(Interval<T>(start, limit));
+    return FindRangeImpl(start, limit) != intervals_.end();
+  }
+  template <int&... ExplicitParameterBarrier, typename U1 = T, typename U2 = T,
+            typename = EnableIfHeterogeneousRange<U1, U2>>
+  bool Contains(const U1& start, const U2& limit) const {
+    return Find(start, limit) != intervals_.end();
   }
 
   // Returns true if for some interval in "other", there is some interval in
@@ -231,30 +316,58 @@ class IntervalSet {
   bool Intersects(const IntervalSet& other) const;
 
   // Returns true if some interval in this IntervalSet intersects with the
-  // interval [start, limit). See Interval<T>::Intersects() for the definition
-  // of interval intersection.
-  bool IntersectsInterval(const Interval<T>& interval) const;
+  // interval. See Interval<T>::Intersects() for the definition of interval
+  // intersection.
+  bool IntersectsInterval(const Interval<T>& interval) const {
+    return !IsDisjoint(interval);
+  }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousIntervalKey<U>>
+  bool IntersectsInterval(const Interval<U>& interval) const {
+    return !IsDisjoint(interval);
+  }
 
   // Returns an iterator to the Interval<T> in the IntervalSet that contains the
   // given value. In other words, returns an iterator to the unique interval
   // [start, limit) in the IntervalSet that has the property start <= value <
   // limit. If there is no such interval, this method returns end().
-  const_iterator Find(const T& value) const;
+  const_iterator Find(const T& value) const { return FindPointImpl(value); }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousKey<U>>
+  const_iterator Find(const U& value) const {
+    return FindPointImpl(
+        internal_interval_set::NormalizeHeterogeneousKey(value));
+  }
 
   // Returns an iterator to the Interval<T> in the IntervalSet that wholly
   // contains the given interval. In other words, returns an iterator to the
   // unique interval outer in the IntervalSet that has the property that
   // outer.Contains(interval). If there is no such interval, or if interval is
   // empty, returns end().
-  const_iterator Find(const Interval<T>& interval) const;
+  const_iterator Find(const Interval<T>& probe) const {
+    return FindRangeImpl(probe.start(), probe.limit());
+  }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousIntervalKey<U>>
+  const_iterator Find(const Interval<U>& probe) const {
+    return FindRangeImpl(
+        internal_interval_set::NormalizeHeterogeneousKey(probe.start()),
+        internal_interval_set::NormalizeHeterogeneousKey(probe.limit()));
+  }
 
   // Returns an iterator to the Interval<T> in the IntervalSet that wholly
-  // contains [start, limit). In other words, returns an iterator to the unique
-  // interval outer in the IntervalSet that has the property that
-  // outer.Contains(Interval<T>(start, limit)). If there is no such interval, or
-  // if interval is empty, returns end().
+  // contains [start, limit). If there is no such interval, or if [start, limit)
+  // is empty, returns end(). For `std::string` and `absl::Cord`, `start` and
+  // `limit` may have different string-like types.
   const_iterator Find(const T& start, const T& limit) const {
-    return Find(Interval<T>(start, limit));
+    return FindRangeImpl(start, limit);
+  }
+  template <int&... ExplicitParameterBarrier, typename U1 = T, typename U2 = T,
+            typename = EnableIfHeterogeneousRange<U1, U2>>
+  const_iterator Find(const U1& start, const U2& limit) const {
+    return FindRangeImpl(
+        internal_interval_set::NormalizeHeterogeneousKey(start),
+        internal_interval_set::NormalizeHeterogeneousKey(limit));
   }
 
   // Returns an iterator pointing to the first Interval<T> which contains or
@@ -266,7 +379,15 @@ class IntervalSet {
   //   ^                    LowerBound(15)
   //             ^          LowerBound(20)
   //             ^          LowerBound(25)
-  const_iterator LowerBound(const T& value) const;
+  const_iterator LowerBound(const T& value) const {
+    return LowerBoundImpl(value);
+  }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousKey<U>>
+  const_iterator LowerBound(const U& value) const {
+    return LowerBoundImpl(
+        internal_interval_set::NormalizeHeterogeneousKey(value));
+  }
 
   // Returns an iterator pointing to the first Interval<T> which starts after
   // the given value.
@@ -277,14 +398,30 @@ class IntervalSet {
   //             ^          UpperBound(15)
   //             ^          UpperBound(20)
   //             ^          UpperBound(25)
-  const_iterator UpperBound(const T& value) const;
+  const_iterator UpperBound(const T& value) const {
+    return intervals_.upper_bound(value);
+  }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousKey<U>>
+  const_iterator UpperBound(const U& value) const {
+    return intervals_.upper_bound(
+        internal_interval_set::NormalizeHeterogeneousKey(value));
+  }
 
   // Returns true if every value within the passed interval is not Contained
   // within the IntervalSet. Equivalent to `!IntersectsInterval(interval)`.
   // Note that empty intervals are always considered disjoint from the
   // IntervalSet, consistent with `Interval::Contains`.
-  template <int&... ExplicitParameterBarrier, typename U = T>
-  bool IsDisjoint(const Interval<key_arg<U>>& interval) const;
+  bool IsDisjoint(const Interval<T>& interval) const {
+    return IsDisjointImpl(interval.start(), interval.limit());
+  }
+  template <int&... ExplicitParameterBarrier, typename U,
+            typename = EnableIfHeterogeneousIntervalKey<U>>
+  bool IsDisjoint(const Interval<U>& interval) const {
+    return IsDisjointImpl(
+        internal_interval_set::NormalizeHeterogeneousKey(interval.start()),
+        internal_interval_set::NormalizeHeterogeneousKey(interval.limit()));
+  }
 
   // Merges all the values contained in "other" into this IntervalSet.
   void Union(const IntervalSet& other);
@@ -441,6 +578,18 @@ class IntervalSet {
   template <typename... Args>
   void InitImpl(Args&&... args);
 
+  template <typename K>
+  const_iterator FindPointImpl(const K& value) const;
+
+  template <typename K1, typename K2>
+  const_iterator FindRangeImpl(const K1& start, const K2& limit) const;
+
+  template <typename K>
+  const_iterator LowerBoundImpl(const K& value) const;
+
+  template <typename K>
+  bool IsDisjointImpl(const K& start, const K& limit) const;
+
   // Returns true if this set is valid (i.e. all intervals in it are non-empty,
   // non-adjacent, and mutually disjoint). Currently this is used as an
   // integrity check by the Intersection() and Difference() methods, but is only
@@ -569,24 +718,6 @@ void IntervalSet<T, Allocator>::Add(const IntervalSet& other) {
 }
 
 template <typename T, typename Allocator>
-bool IntervalSet<T, Allocator>::Contains(const T& value) const {
-  // Find the first interval with start() > value, then move back one step
-  auto it = intervals_.upper_bound(value);
-  if (it == intervals_.begin()) return false;
-  --it;
-  return it->Contains(value);
-}
-
-template <typename T, typename Allocator>
-bool IntervalSet<T, Allocator>::Contains(const Interval<T>& interval) const {
-  // Find the first interval with start() > value, then move back one step.
-  const_iterator it = intervals_.upper_bound(interval);
-  if (it == intervals_.begin()) return false;
-  --it;
-  return it->Contains(interval);
-}
-
-template <typename T, typename Allocator>
 bool IntervalSet<T, Allocator>::Contains(
     const IntervalSet<T, Allocator>& other) const {
   // !SpanningInterval().Contains(other.SpanningInterval())
@@ -605,126 +736,48 @@ bool IntervalSet<T, Allocator>::Contains(
   return true;
 }
 
-// This method finds the interval that Contains() "value", if such an interval
-// exists in the IntervalSet. The way this is done is to locate the "candidate
-// interval", the only interval that could *possibly* contain value, and test it
-// using Contains(). The candidate interval is the interval with the largest
-// start() having start() <= value.
-//
-// Determining the candidate interval takes a couple of steps. First, since the
-// underlying btree_set stores intervals, not values, we need to create a "probe
-// interval" suitable for use as a search key. The probe interval used is
-// [value, value). Now we can restate the problem as finding the largest
-// interval in the IntervalSet that is <= the probe interval.
-//
-// This restatement only works if the set's comparator behaves in a certain way.
-// In particular it needs to order first by ascending start(), and then by
-// descending limit(). The comparator used by this library is defined in exactly
-// this way. To see why descending limit() is required, consider the following
-// example. Assume an IntervalSet containing these intervals:
-//
-//   [0, 5)  [10, 20)  [50, 60)
-//
-// Consider searching for the value 15. The probe interval [15, 15) is created,
-// and [10, 20) is identified as the largest interval in the set <= the probe
-// interval. This is the correct interval needed for the Contains() test, which
-// will then return true.
-//
-// Now consider searching for the value 30. The probe interval [30, 30) is
-// created, and again [10, 20] is identified as the largest interval <= the
-// probe interval. This is again the correct interval needed for the Contains()
-// test, which in this case returns false.
-//
-// Finally, consider searching for the value 10. The probe interval [10, 10) is
-// created. Here the ordering relationship between [10, 10) and [10, 20) becomes
-// vitally important. If [10, 10) were to come before [10, 20), then [0, 5)
-// would be the largest interval <= the probe, leading to the wrong choice of
-// interval for the Contains() test. Therefore [10, 10) needs to come after
-// [10, 20). The simplest way to make this work in the general case is to order
-// by ascending start() but descending limit(). In this ordering, the empty
-// interval is larger than any non-empty interval with the same start(). The
-// comparator used by this library is careful to induce this ordering.
-//
-// Another detail involves the choice of which method to use to try to
-// find the candidate interval. The most appropriate entry point is
-// upper_bound(), which finds the smallest interval which is > the probe
-// interval. The semantics of upper_bound() are slightly different from what we
-// want (namely, to find the largest interval which is <= the probe interval)
-// but they are close enough; the interval found by upper_bound() will always be
-// one step past the interval we are looking for (if it exists) or at begin()
-// (if it does not). Getting to the proper interval is a simple matter of
-// decrementing the iterator.
+// Finds the unique interval containing `value`, or end() if none does.
+// `upper_bound(value)` uses `IntervalLess`'s transparent point overload, which
+// treats `value` as the implicit empty interval [value, value) without
+// constructing an `Interval<T>`. Because `IntervalLess` orders by ascending
+// `start()` and then descending `limit()`, any non-empty interval starting at
+// `value` (e.g. [10, 20)) sorts before [value, value) (e.g. [10, 10)), so
+// `upper_bound(value)` returns the first interval with `start() > value`. The
+// only candidate that can contain `value` is therefore the preceding element
+// (if `it != begin()`).
 template <typename T, typename Allocator>
+template <typename K>
 typename IntervalSet<T, Allocator>::const_iterator
-IntervalSet<T, Allocator>::Find(const T& value) const {
+IntervalSet<T, Allocator>::FindPointImpl(const K& value) const {
   auto it = intervals_.upper_bound(value);
   if (it == intervals_.begin()) return intervals_.end();
   --it;
-  if (it->Contains(value))
+  if (it->contains(value))
     return it;
   else
     return intervals_.end();
 }
 
-// This method finds the interval that Contains() the interval "probe", if such
-// an interval exists in the IntervalSet. The way this is done is to locate the
-// "candidate interval", the only interval that could *possibly* contain
-// "probe", and test it using Contains(). The candidate interval is the largest
-// interval that is <= the probe interval.
-//
-// The search for the candidate interval only works if the comparator used
-// behaves in a certain way. In particular it needs to order first by ascending
-// start(), and then by descending limit(). The comparator used by this library
-// is defined in exactly this way. To see why descending limit() is required,
-// consider the following example. Assume an IntervalSet containing these
-// intervals:
-//
-//   [0, 5)  [10, 20)  [50, 60)
-//
-// Consider searching for the probe [15, 17). [10, 20) is the largest interval
-// in the set which is <= the probe interval. This is the correct interval
-// needed for the Contains() test, which will then return true, because [10, 20)
-// contains [15, 17).
-//
-// Now consider searching for the probe [30, 32). Again [10, 20] is the largest
-// interval <= the probe interval. This is again the correct interval needed for
-// the Contains() test, which in this case returns false, because [10, 20) does
-// not contain [30, 32).
-//
-// Finally, consider searching for the probe [10, 12). Here the ordering
-// relationship between [10, 12) and [10, 20) becomes vitally important. If
-// [10, 12) were to come before [10, 20), then [0, 5) would be the largest
-// interval <= the probe, leading to the wrong choice of interval for the
-// Contains() test. Therefore [10, 12) needs to come after [10, 20). The
-// simplest way to make this work in the general case is to order by ascending
-// start() but descending limit(). In this ordering, given two intervals with
-// the same start(), the wider one goes before the narrower one. The comparator
-// used by this library is careful to induce this ordering.
-//
-// Another detail involves the choice of which std::set method to use to try to
-// find the candidate interval. The most appropriate entry point is
-// set::upper_bound(), which finds the smallest interval which is > the probe
-// interval. The semantics of upper_bound() are slightly different from what we
-// want (namely, to find the largest interval which is <= the probe interval)
-// but they are close enough; the interval found by upper_bound() will always be
-// one step past the interval we are looking for (if it exists) or at begin()
-// (if it does not). Getting to the proper interval is a simple matter of
-// decrementing the iterator.
+// Finds the unique interval containing [start, limit), or end() if none does or
+// if [start, limit) is empty. Because stored intervals are disjoint, the only
+// candidate is the interval immediately preceding upper_bound(start).
 template <typename T, typename Allocator>
+template <typename K1, typename K2>
 typename IntervalSet<T, Allocator>::const_iterator
-IntervalSet<T, Allocator>::Find(const Interval<T>& probe) const {
-  const_iterator it = intervals_.upper_bound(probe);
+IntervalSet<T, Allocator>::FindRangeImpl(const K1& start,
+                                         const K2& limit) const {
+  if (!(start < limit)) return intervals_.end();
+  const_iterator it = intervals_.upper_bound(start);
   if (it == intervals_.begin()) return intervals_.end();
   --it;
-  if (it->Contains(probe))
-    return it;
-  else
-    return intervals_.end();
+  if (it->limit() < limit) return intervals_.end();
+  return it;
 }
 
 template <typename T, typename Allocator>
+template <typename K>
 typename IntervalSet<T, Allocator>::const_iterator
-IntervalSet<T, Allocator>::LowerBound(const T& value) const {
+IntervalSet<T, Allocator>::LowerBoundImpl(const K& value) const {
   const_iterator it = intervals_.lower_bound(value);
   if (it == intervals_.begin()) {
     return it;
@@ -734,7 +787,7 @@ IntervalSet<T, Allocator>::LowerBound(const T& value) const {
   // interval.start(), so we need to check whether the `value` is contained in
   // the previous interval.
   --it;
-  if (it->Contains(value)) {
+  if (it->contains(value)) {
     return it;
   } else {
     return ++it;
@@ -742,22 +795,16 @@ IntervalSet<T, Allocator>::LowerBound(const T& value) const {
 }
 
 template <typename T, typename Allocator>
-typename IntervalSet<T, Allocator>::const_iterator
-IntervalSet<T, Allocator>::UpperBound(const T& value) const {
-  return intervals_.upper_bound(value);
-}
-
-template <typename T, typename Allocator>
-template <int&..., typename U>
-bool IntervalSet<T, Allocator>::IsDisjoint(
-    const Interval<key_arg<U>>& interval) const {
-  if (interval.Empty()) return true;
-  // Find the first interval with start() > interval.start()
-  const_iterator it = intervals_.upper_bound(interval.start());
-  if (it != intervals_.end() && interval.limit() > it->start()) return false;
+template <typename K>
+bool IntervalSet<T, Allocator>::IsDisjointImpl(const K& start,
+                                               const K& limit) const {
+  if (start >= limit) return true;
+  // Find the first interval with start() > start.
+  const_iterator it = intervals_.upper_bound(start);
+  if (it != intervals_.end() && limit > it->start()) return false;
   if (it == intervals_.begin()) return true;
   --it;
-  return it->limit() <= interval.start();
+  return it->limit() <= start;
 }
 
 template <typename T, typename Allocator>
@@ -927,12 +974,6 @@ bool IntervalSet<T, Allocator>::Intersects(const IntervalSet& other) const {
   const_iterator theirs = other.FindIntersectionCandidate(*mine);
 
   return FindNextIntersectingPair(other, &mine, &theirs);
-}
-
-template <typename T, typename Allocator>
-bool IntervalSet<T, Allocator>::IntersectsInterval(
-    const Interval<T>& interval) const {
-  return !IsDisjoint(interval);
 }
 
 template <typename T, typename Allocator>
@@ -1115,7 +1156,7 @@ void swap(IntervalSet<T, Allocator>& x, IntervalSet<T, Allocator>& y) noexcept {
 // peculiar internal implementation. These needs require the comparator to order
 // first by ascending start() and then by descending limit(). The best way to
 // understand why this is so is to check out the comments associated with the
-// Find() and Compact() methods.
+// FindPointImpl() and Compact() methods.
 template <typename T, typename Allocator>
 bool IntervalSet<T, Allocator>::IntervalLess::operator()(
     const value_type& a, const value_type& b) const {
