@@ -134,11 +134,15 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // - `ptr` must point to an array of `size` or more elements. The requirement
   // is enforced, and the constructor fails,  when an array cookie is available
   // according to the platform C++ ABI, and Abseil hardening is enabled.
+  //
+  // Clang's `-Wunsafe-buffer-usage-in-container` diagnoses calls to this
+  // constructor, to the `std::unique_ptr` and iterator-range constructors
+  // below, and to `reset()` with a pointer and a size, unless the arguments are
+  // provably consistent, e.g. `UniqueArray<T>(new T[n], n)` or
+  // `UniqueArray<T>(v.begin(), v.end())`.
   template <typename D = deleter_type,
             std::enable_if_t<std::is_default_constructible_v<D>, int> = 0>
-#if ABSL_HAVE_CPP_ATTRIBUTE(clang::unsafe_buffer_usage)
-  [[clang::unsafe_buffer_usage]]
-#endif
+  ABSL_ATTRIBUTE_UNSAFE_CONTAINER_CONSTRUCTOR  //
   UniqueArray(T* ptr, size_t size)
       : data_(std::unique_ptr<T[], deleter_type>(ptr)), size_(size) {
     if (ptr == nullptr) {
@@ -161,9 +165,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // - `ptr` must point to an array of `size` or more elements. The requirement
   // is enforced, and the constructor fails, when an array cookie is available
   // according to the platform C++ ABI, and Abseil hardening is enabled.
-#if ABSL_HAVE_CPP_ATTRIBUTE(clang::unsafe_buffer_usage)
-  [[clang::unsafe_buffer_usage]]
-#endif
+  ABSL_ATTRIBUTE_UNSAFE_CONTAINER_CONSTRUCTOR
   UniqueArray(std::unique_ptr<T[], deleter_type> ptr, size_t size)
       : data_(std::move(ptr)), size_(size) {
     if (data_ == nullptr) {
@@ -187,7 +189,8 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
                                          typename std::iterator_traits<
                                              Iterator>::iterator_category>,
                        int> = 0>
-  UniqueArray(Iterator first, Iterator last) {
+  ABSL_ATTRIBUTE_UNSAFE_CONTAINER_CONSTRUCTOR UniqueArray(Iterator first,
+                                                          Iterator last) {
     size_ = std::distance(first, last);
     data_ = std::unique_ptr<T[], deleter_type>(new T[size_]);
     std::copy(first, last, data());
@@ -321,9 +324,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // Replaces the managed array with a new `UniqueArray` created from `ptr` and
   // `size`. For `ptr` and `size`, the same requirements of the constructor
   // `UniqueArray(T* ptr, size_t size)` apply.
-#if ABSL_HAVE_CPP_ATTRIBUTE(clang::unsafe_buffer_usage)
-  [[clang::unsafe_buffer_usage]]
-#endif
+  ABSL_ATTRIBUTE_UNSAFE_CONTAINER_CONSTRUCTOR
   void reset(T* ptr, size_t size) {
     data_.reset(ptr);
     *this = UniqueArray(std::move(data_), size);
