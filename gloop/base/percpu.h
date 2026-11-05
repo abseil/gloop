@@ -345,7 +345,9 @@ int RseqFunction_PerCpuCmpxchg64(volatile kernel_rseq* rseq_abi, int target_cpu,
 static inline int RseqFunction_PerCpuCmpxchgCheck64(
     volatile kernel_rseq* rseq_abi, int target_cpu, int64_t* p, int64_t old_val,
     int64_t new_val, int64_t* check_p, int64_t check_val) {
-  ABSL_RAW_DCHECK(IsFastNoInit(), "Fast per-CPU not enabled");
+  // `rseq_abi` is __rseq_abi, or glibc's rseq area with UsingLibcRseq().
+  ABSL_RAW_DCHECK(static_cast<int>(rseq_abi->cpu_id) >= kCpuIdInitialized,
+                  "rseq area not registered");
 
   uint64_t scratch;
   asm goto (
@@ -542,7 +544,9 @@ inline RseqVcpuMode GetRseqVcpuMode() {
 #endif  // PERCPU_USE_RSEQ
 
 // Slow-path implementations for when RSEQ is not available.  It is *never* safe
-// to mix these with the accelerated variants.
+// to mix these with the accelerated variants. With UsingLibcRseq(), they run
+// restartable sequences on glibc's registered rseq area instead of taking
+// locks.
 FetchAddResult AtomicFetchAddSlow(Handle percpu_data, int64_t delta);
 int CompareAndSwapCheckSlow(int target_cpu, std::atomic<int64_t>* p,
                             int64_t old_val, int64_t new_val,
@@ -719,6 +723,14 @@ bool UsingUpstreamRseqFenceCpu();
 void UpstreamRseqFenceCpu(int cpu);
 // weakly defined:
 bool disable_rseq();
+
+#if PERCPU_USE_RSEQ
+// Whether per-CPU operations reuse glibc (>= 2.35)'s registered rseq area.
+// IsFast() is false in this mode.
+bool UsingLibcRseq();
+// The calling thread's glibc rseq area if UsingLibcRseq(), else nullptr.
+volatile kernel_rseq* LibcRseqAbi();
+#endif  // PERCPU_USE_RSEQ
 }  // namespace percpu_internal
 
 }  // namespace percpu
