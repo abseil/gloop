@@ -19,6 +19,7 @@
 #define THIRD_PARTY_GLOOP_CONCURRENT_PERCPU_VCPU_COUNTER_NATIVE_H_
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -57,36 +58,62 @@ class VcpuCounter {
   // synchronization (including visibility of the Add to future calls of value()
   // on other CPUs).
   void Add(int64_t increment) {
-    if (ABSL_PREDICT_TRUE(base::subtle::percpu::IsFast())) {
-      int64_t scratch;
-      int64_t value;
-      // clang-format off
-      asm volatile(
-          PERCPU_RSEQ_PROLOGUE(VcpuCounter_Add, scratch)
-          "4:\n"
-          PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID(scratch)
-#if defined(__aarch64__)
-          "lsl %[scratch], %[scratch], %c[shift]\n"
-          "ldr %[value], [%[handle], %[scratch]]\n"
-          "add %[value], %[value], %[delta]\n"
-          "str %[value], [%[handle], %[scratch]]\n"
-#else
-          "shl %[shift], %[scratch]\n"
-          "mov (%[handle], %[scratch]), %[value]\n"
-          "add %[delta], %[value]\n"
-          "mov %[value], (%[handle], %[scratch])\n"
-#endif
-          "5:\n"
-          : [scratch] "=&r"(scratch), [value] "=&r"(value)
-          : PERCPU_RSEQ_INPUTS,
-            [handle] "r"(c_.rep),
-            [delta] "r"(increment),
-            [shift] "n"(PERCPU_BYTES_PER_REGION_SHIFT)
-          : PERCPU_RSEQ_CLOBBERS, "memory");
-      // clang-format on
+    if (ABSL_PREDICT_FALSE(!base::subtle::percpu::IsFast())) {
+      base::subtle::percpu::AtomicFetchAddSlow(c_, increment);
       return;
     }
-    base::subtle::percpu::AtomicFetchAddSlow(c_, increment);
+    // Prevent the compiler from hoisting the relaxed offset load above the
+    // volatile __rseq_abi.cpu_id read in IsFast(), which could otherwise
+    // read the pre-init offset if a signal handler ran InitThreadCpuId() in
+    // between (see percpu.cc).
+    std::atomic_signal_fence(std::memory_order_acquire);
+    // Load the offset outside the restartable section so the compiler can
+    // emit a direct PC-relative load when DSO-local and hoist the GOT/page
+    // lookup on PIC and AArch64. `scratch` is early-clobber (`=&r`) so
+    // `cpu_id_offset` remains intact if the sequence restarts on abort.
+    const std::size_t cpu_id_offset =
+        base::subtle::percpu::RseqVirtualFlatCpuIdOffset();
+    int64_t scratch;
+    [[maybe_unused]] int64_t value;
+    // clang-format off
+    asm volatile(
+      PERCPU_RSEQ_PROLOGUE(VcpuCounter_Add, scratch)
+      "4:\n"
+      // Load signed 16-bit virtual-flat CPU ID (vcpu_id, mm_cid, or low 16
+      // bits of cpu_id) into `scratch`.
+      PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(cpu_id_offset, scratch)
+#if defined(__aarch64__)
+      R"(
+        /* Scale CPU ID to a byte offset in this counter's per-CPU array. */
+        lsl %[scratch], %[scratch], %c[shift]
+        /* Load, add `increment`, and commit via the final `str`. */
+        ldr %[value], [%[handle], %[scratch]]
+        add %[value], %[value], %[delta]
+        str %[value], [%[handle], %[scratch]]
+        5:
+      )"
+      : [scratch] "=&r"(scratch), [value] "=&r"(value)
+      // `I` folds 12-bit (or <<12-shifted) unsigned constants.
+      : [delta] "rI"(increment),
+#else
+      R"(
+        /* Scale CPU ID to a byte offset in this counter's per-CPU array. */
+        shl %[shift], %[scratch]
+        /* Commit `+= increment` with a single memory `addq` (atomic with
+           respect to preemption/RSEQ abort). */
+        addq %[delta], (%[handle], %[scratch])
+        5:
+      )"
+      : [scratch] "=&r"(scratch)
+      // `e` folds signed 32-bit constants into `addq`.
+      : [delta] "er"(increment),
+#endif
+        PERCPU_RSEQ_INPUTS,
+        [cpu_id_offset] "r"(cpu_id_offset),
+        [handle] "r"(c_.rep),
+        [shift] "n"(PERCPU_BYTES_PER_REGION_SHIFT)
+      : PERCPU_RSEQ_CLOBBERS, "memory");
+    // clang-format on
   }
 
   // Clear must not be called concurrently with any calls to Add().

@@ -103,13 +103,17 @@
 //        PERCPU_RSEQ_PROLOGUE(MyPercpuFunction, scratch)
 //
 //        "4:\n"
-//        PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID(cpu_id_offset, scratch)
+//        PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID(scratch)
 //
 //        "5:\n"
 //
 //        : [scratch] "=&r"(scratch)
-//        : PERCPU_RSEQ_INPUTS,
+//        : PERCPU_RSEQ_INPUTS
 //        : PERCPU_RSEQ_CLOBBERS);
+//
+// PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(offset, var) takes a
+// caller-loaded "r" operand from RseqVirtualFlatCpuIdOffset(). var must be
+// early-clobber (=&r) so the offset is preserved across RSEQ aborts.
 //
 // See `percpu_macros_test` for more concrete examples for x86 and ARM.
 
@@ -163,14 +167,16 @@ namespace percpu {
   "movswq %c[percpu_vcpu_id](%[percpu_rseq_abi]), %["          \
   PERCPU_RSEQ_STRINGIZE(var) "]\n"
 
+#define PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(offset, var) \
+  "movswq (%[percpu_rseq_abi], %[" PERCPU_RSEQ_STRINGIZE(offset)      \
+  "]), %[" PERCPU_RSEQ_STRINGIZE(var) "]\n"
+
 #define PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID(var)              \
   "mov __rseq_virtual_flat_cpu_id_offset@GOTPCREL(%%rip),"     \
   "%[" PERCPU_RSEQ_STRINGIZE(var) "]\n"                        \
   "mov (%[" PERCPU_RSEQ_STRINGIZE(var) "]),"                   \
   "%[" PERCPU_RSEQ_STRINGIZE(var) "]\n"                        \
-  "movswq (%[percpu_rseq_abi], %["                             \
-  PERCPU_RSEQ_STRINGIZE(var) "]), %["                          \
-  PERCPU_RSEQ_STRINGIZE(var) "]\n"
+  PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(var, var)
 
 #elif defined(__aarch64__)
 
@@ -197,6 +203,10 @@ namespace percpu {
   "ldrsh %[" PERCPU_RSEQ_STRINGIZE(var) "]"                            \
   ", [%[percpu_rseq_abi], %c[percpu_vcpu_id]]\n"
 
+#define PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(offset, var) \
+  "ldrsh  %[" PERCPU_RSEQ_STRINGIZE(var) "],"                         \
+  " [%[percpu_rseq_abi], %[" PERCPU_RSEQ_STRINGIZE(offset) "]]\n"
+
 #define PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID(var)               \
   "adrp   %[" PERCPU_RSEQ_STRINGIZE(var) "],"                   \
   " :got:__rseq_virtual_flat_cpu_id_offset\n"                   \
@@ -205,8 +215,7 @@ namespace percpu {
   " :got_lo12:__rseq_virtual_flat_cpu_id_offset]\n"             \
   "ldr    %[" PERCPU_RSEQ_STRINGIZE(var) "],"                   \
   " [%[" PERCPU_RSEQ_STRINGIZE(var) "]]\n"                      \
-  "ldrsh  %[" PERCPU_RSEQ_STRINGIZE(var) "],"                  \
-  " [%[percpu_rseq_abi], %[" PERCPU_RSEQ_STRINGIZE(var) "]]\n"
+  PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(var, var)
 
 #endif
 
@@ -264,6 +273,7 @@ namespace percpu {
 #define PERCPU_RSEQ_PROLOGUE(fn, var) "N/A"
 #define PERCPU_RSEQ_LOAD_CPU_ID(var) "N/A"
 #define PERCPU_RSEQ_LOAD_VCPU_ID(var) "N/A"
+#define PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(offset, var) "N/A"
 
 #endif  // PERCPU_USE_RSEQ
 
