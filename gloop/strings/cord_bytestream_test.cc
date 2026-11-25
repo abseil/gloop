@@ -28,6 +28,7 @@
 #include <random>
 #include <string>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/config.h"
 #include "absl/container/fixed_array.h"
 #include "absl/flags/declare.h"
@@ -35,6 +36,7 @@
 #include "absl/log/log.h"
 #include "absl/random/random.h"
 #include "absl/strings/cord.h"
+#include "absl/strings/cord_buffer.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
@@ -43,6 +45,10 @@
 #include "gtest/gtest.h"
 
 namespace {
+
+using ::testing::IsEmpty;
+using ::testing::Optional;
+using ::testing::Property;
 
 // A copy of the value used in CordReader::CopyTo()
 constexpr size_t kCopySharingThreshold = 512;
@@ -805,6 +811,415 @@ TEST(CordByteStream, HugeCordOppositeConcatAndReader) {
   strings::StringByteSink sink(&str);
   reader.CopyTo(&sink, 3);
   EXPECT_EQ("hug", str);
+}
+
+class CordByteSinkZeroCopySizeTest : public testing::TestWithParam<size_t> {};
+
+TEST_P(CordByteSinkZeroCopySizeTest, AdoptsFlatWithoutCopying) {
+  const size_t size = GetParam();
+  const std::string payload(size, 'x');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf =
+      sink.GetAppendBuffer(1, size, scratch, sizeof(scratch), &capacity);
+  ASSERT_GE(capacity, size);
+  absl::c_copy(payload, buf);
+  sink.Append(absl::string_view(buf, size));
+
+  // The destination Cord is updated immediately without Flush() or destruction.
+  EXPECT_EQ(cord, payload);
+  EXPECT_THAT(cord.TryFlat(),
+              Optional(Property(&absl::string_view::data, buf)));
+}
+
+INSTANTIATE_TEST_SUITE_P(BufferSizes, CordByteSinkZeroCopySizeTest,
+                         testing::Values(absl::CordBuffer().capacity() + 1, 64,
+                                         200, 1024,
+                                         absl::CordBuffer::kDefaultLimit),
+                         [](const testing::TestParamInfo<size_t>& info) {
+                           return absl::StrCat("Size", info.param);
+                         });
+
+TEST(CordByteSinkTest, GetAppendBufferZeroCopyWithPointerAppend) {
+  const std::string payload(256, 'x');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, payload.size(), scratch, sizeof(scratch),
+                                   &capacity);
+  ASSERT_GE(capacity, payload.size());
+  absl::c_copy(payload, buf);
+  sink.Append(buf, payload.size());
+
+  EXPECT_EQ(cord, payload);
+  EXPECT_THAT(cord.TryFlat(),
+              Optional(Property(&absl::string_view::data, buf)));
+}
+
+TEST(CordByteSinkTest, GetAppendBufferUsesMinCapacityWhenHintIsZero) {
+  const std::string payload(256, 'm');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[256];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(payload.size(), 0, scratch, sizeof(scratch),
+                                   &capacity);
+  ASSERT_GE(capacity, payload.size());
+  absl::c_copy(payload, buf);
+  sink.Append(absl::string_view(buf, payload.size()));
+
+  EXPECT_EQ(cord, payload);
+  EXPECT_THAT(cord.TryFlat(),
+              Optional(Property(&absl::string_view::data, buf)));
+}
+
+TEST(CordByteSinkTest, GetAppendBufferInlineSizeAvoidsHeapAllocation) {
+  const std::string payload(absl::CordBuffer().capacity(), 'a');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, payload.size(), scratch, sizeof(scratch),
+                                   &capacity);
+  ASSERT_GE(capacity, payload.size());
+  absl::c_copy(payload, buf);
+  sink.Append(absl::string_view(buf, payload.size()));
+
+  EXPECT_EQ(cord, payload);
+  EXPECT_EQ(cord.EstimatedMemoryUsage(),
+            absl::Cord(payload).EstimatedMemoryUsage());
+}
+
+TEST(CordByteSinkTest, GetAppendBufferEmptyAppendLeavesCordEmpty) {
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, 64, scratch, sizeof(scratch), &capacity);
+  sink.Append(buf, 0);
+
+  EXPECT_THAT(cord, IsEmpty());
+  EXPECT_EQ(cord.EstimatedMemoryUsage(), absl::Cord().EstimatedMemoryUsage());
+}
+
+TEST(CordByteSinkTest, GetAppendBufferUsesScratchAboveDefaultLimit) {
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[16];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, absl::CordBuffer::kDefaultLimit + 1,
+                                   scratch, sizeof(scratch), &capacity);
+
+  EXPECT_EQ(buf, scratch);
+  EXPECT_EQ(capacity, sizeof(scratch));
+}
+
+TEST(CordByteSinkTest, GetAppendBufferAdoptsAtUtilizationThreshold) {
+  // Request 600 bytes; 3/4 of 600 is 450 bytes.
+  const std::string payload(450, 'u');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, 600, scratch, sizeof(scratch), &capacity);
+  ASSERT_GE(capacity, payload.size());
+  absl::c_copy(payload, buf);
+  sink.Append(absl::string_view(buf, payload.size()));
+
+  EXPECT_EQ(cord, payload);
+  EXPECT_THAT(cord.TryFlat(),
+              Optional(Property(&absl::string_view::data, buf)));
+}
+
+TEST(CordByteSinkTest, GetAppendBufferCopiesBelowUtilizationThreshold) {
+  // Request 600 bytes; 449 bytes is just below the 3/4 threshold (450), and
+  // fits in a smaller flat allocation than 600 bytes even under power-of-2
+  // allocator size classes (449 + flat overhead <= 512 < 600).
+  const std::string payload(449, 'u');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, 600, scratch, sizeof(scratch), &capacity);
+  ASSERT_GE(capacity, payload.size());
+  absl::c_copy(payload, buf);
+  sink.Append(absl::string_view(buf, payload.size()));
+
+  EXPECT_EQ(cord, payload);
+  EXPECT_EQ(cord.EstimatedMemoryUsage(),
+            absl::Cord(payload).EstimatedMemoryUsage());
+}
+
+TEST(CordByteSinkTest, GetAppendBufferDoesNotModifyCordBeforeAppend) {
+  absl::Cord cord("prefix:");
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  sink.GetAppendBuffer(1, 256, scratch, sizeof(scratch), &capacity);
+
+  EXPECT_EQ(cord, "prefix:");
+}
+
+TEST(CordByteSinkTest, GetAppendBufferAppendsToNonEmptyCord) {
+  const std::string suffix(256, 'b');
+  absl::Cord cord("prefix:");
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, suffix.size(), scratch, sizeof(scratch),
+                                   &capacity);
+  ASSERT_GE(capacity, suffix.size());
+  absl::c_copy(suffix, buf);
+  sink.Append(absl::string_view(buf, suffix.size()));
+
+  EXPECT_EQ(cord, absl::StrCat("prefix:", suffix));
+}
+
+TEST(CordByteSinkTest, GetAppendBufferSequentialAppends) {
+  const std::string first(256, 'a');
+  const std::string second(256, 'b');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf1 = sink.GetAppendBuffer(1, first.size(), scratch, sizeof(scratch),
+                                    &capacity);
+  ASSERT_GE(capacity, first.size());
+  absl::c_copy(first, buf1);
+  sink.Append(absl::string_view(buf1, first.size()));
+
+  char* buf2 = sink.GetAppendBuffer(1, second.size(), scratch, sizeof(scratch),
+                                    &capacity);
+  ASSERT_GE(capacity, second.size());
+  absl::c_copy(second, buf2);
+  sink.Append(absl::string_view(buf2, second.size()));
+
+  EXPECT_EQ(cord, absl::StrCat(first, second));
+}
+
+TEST(CordByteSinkTest, AppendWithDifferentPointerDiscardsPendingBuffer) {
+  absl::Cord cord("start:");
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* pending =
+      sink.GetAppendBuffer(1, 256, scratch, sizeof(scratch), &capacity);
+  ASSERT_NE(pending, scratch);
+  ASSERT_GE(capacity, 1);
+  pending[0] = 'X';
+  sink.Append("other");
+
+  EXPECT_EQ(cord, "start:other");
+}
+
+TEST(CordByteSinkTest, SecondGetAppendBufferReplacesPendingBuffer) {
+  const std::string payload(128, 'c');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* first =
+      sink.GetAppendBuffer(1, 256, scratch, sizeof(scratch), &capacity);
+  ASSERT_NE(first, scratch);
+  char* second = sink.GetAppendBuffer(1, payload.size(), scratch,
+                                      sizeof(scratch), &capacity);
+  ASSERT_NE(second, scratch);
+  ASSERT_GE(capacity, payload.size());
+  absl::c_copy(payload, second);
+  sink.Append(absl::string_view(second, payload.size()));
+
+  EXPECT_EQ(cord, payload);
+  EXPECT_THAT(cord.TryFlat(),
+              Optional(Property(&absl::string_view::data, second)));
+}
+
+TEST(CordByteSinkTest, FallbackGetAppendBufferDiscardsPendingBuffer) {
+  const absl::string_view payload = "fallback";
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[16];
+  size_t capacity = 0;
+
+  char* first =
+      sink.GetAppendBuffer(1, 256, scratch, sizeof(scratch), &capacity);
+  ASSERT_NE(first, scratch);
+  char* buf = sink.GetAppendBuffer(1, absl::CordBuffer::kDefaultLimit + 1,
+                                   scratch, sizeof(scratch), &capacity);
+  ASSERT_EQ(buf, scratch);
+  ASSERT_GE(capacity, payload.size());
+  absl::c_copy(payload, buf);
+  sink.Append(absl::string_view(buf, payload.size()));
+
+  EXPECT_EQ(cord, payload);
+}
+
+TEST(CordByteSinkTest, AppendExternalMemoryDiscardsPendingBuffer) {
+  const std::string external(1024, 'e');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* pending =
+      sink.GetAppendBuffer(1, 256, scratch, sizeof(scratch), &capacity);
+  ASSERT_NE(pending, scratch);
+  ASSERT_GE(capacity, 1);
+  pending[0] = 'X';
+  sink.AppendExternalMemory(external, nullptr, [](void*) {});
+
+  EXPECT_EQ(cord, external);
+}
+
+TEST(CordByteSinkTest, FlushDiscardsPendingBuffer) {
+  absl::Cord cord("kept");
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* pending =
+      sink.GetAppendBuffer(1, 256, scratch, sizeof(scratch), &capacity);
+  ASSERT_NE(pending, scratch);
+  ASSERT_GE(capacity, 1);
+  pending[0] = 'X';
+  sink.Flush();
+  sink.Append("!");
+
+  EXPECT_EQ(cord, "kept!");
+}
+
+TEST(CordByteSinkTest, DestructorDiscardsPendingBuffer) {
+  absl::Cord cord("intact");
+  char scratch[1];
+  size_t capacity = 0;
+
+  {
+    strings::CordByteSink sink(&cord);
+    char* pending =
+        sink.GetAppendBuffer(1, 512, scratch, sizeof(scratch), &capacity);
+    ASSERT_NE(pending, scratch);
+    ASSERT_GE(capacity, 1);
+    pending[0] = 'X';
+  }
+
+  EXPECT_EQ(cord, "intact");
+}
+
+TEST(CordByteSinkTest, CordReaderCopyToDiscardsPendingBuffer) {
+  const absl::Cord source(std::string(600, 'm'));
+  strings::CordReader reader(source);
+  absl::Cord dest;
+  strings::CordByteSink sink(&dest);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* pending =
+      sink.GetAppendBuffer(1, 256, scratch, sizeof(scratch), &capacity);
+  ASSERT_NE(pending, scratch);
+  ASSERT_GE(capacity, 1);
+  pending[0] = 'X';
+  reader.CopyTo(&sink, source.size());
+  sink.Append("tail");
+
+  EXPECT_EQ(dest, absl::StrCat(std::string(600, 'm'), "tail"));
+}
+
+TEST(CordByteSinkTest, CordAccessorPreservesPendingBuffer) {
+  const std::string payload(256, 'q');
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* buf = sink.GetAppendBuffer(1, payload.size(), scratch, sizeof(scratch),
+                                   &capacity);
+  ASSERT_GE(capacity, payload.size());
+  const bool empty_before_append = sink.cord()->empty();
+  absl::c_copy(payload, buf);
+  sink.Append(absl::string_view(buf, payload.size()));
+
+  EXPECT_TRUE(empty_before_append);
+  EXPECT_EQ(cord, payload);
+  EXPECT_THAT(cord.TryFlat(),
+              Optional(Property(&absl::string_view::data, buf)));
+}
+
+TEST(CordByteSinkTest, AppendNullEmptyData) {
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+
+  sink.Append(nullptr, 0);
+
+  EXPECT_THAT(cord, IsEmpty());
+}
+
+TEST(CordByteSinkTest, AppendNullEmptyDataDiscardsPendingBuffer) {
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[1];
+  size_t capacity = 0;
+
+  char* pending =
+      sink.GetAppendBuffer(1, 64, scratch, sizeof(scratch), &capacity);
+  ASSERT_NE(pending, scratch);
+  ASSERT_GE(capacity, 1);
+  pending[0] = 'X';
+  sink.Append(nullptr, 0);
+  sink.Append("ok");
+
+  EXPECT_EQ(cord, "ok");
+}
+
+TEST(CordByteSinkDeathTest, GetAppendBufferZeroMinCapacity) {
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[8];
+  size_t capacity = 0;
+
+  EXPECT_DEATH_IF_SUPPORTED(
+      sink.GetAppendBuffer(0, 16, scratch, sizeof(scratch), &capacity),
+      "min_capacity >= 1");
+}
+
+TEST(CordByteSinkDeathTest, GetAppendBufferMinCapacityExceedsScratch) {
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[8];
+  size_t capacity = 0;
+
+  EXPECT_DEATH_IF_SUPPORTED(
+      sink.GetAppendBuffer(16, 16, scratch, sizeof(scratch), &capacity),
+      "scratch_capacity >= min_capacity");
+}
+
+TEST(CordByteSinkDeathTest, AppendExceedsBufferCapacity) {
+  absl::Cord cord;
+  strings::CordByteSink sink(&cord);
+  char scratch[8];
+  size_t capacity = 0;
+
+  EXPECT_DEATH_IF_SUPPORTED(
+      {
+        char* buf =
+            sink.GetAppendBuffer(1, 64, scratch, sizeof(scratch), &capacity);
+        sink.Append(buf, capacity + 1);
+      },
+      "Append length exceeds GetAppendBuffer capacity");
 }
 
 }  // namespace

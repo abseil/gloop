@@ -165,8 +165,10 @@ cc_library(
         "@abseil-cpp//absl/types:span",
     ],
     implementation_deps = [
+        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
     ],
 )
 
@@ -177,6 +179,7 @@ cc_test(
         ":bytestream",
         ":cord_bytestream",
         "//gloop:gloop_test_main",
+        "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:fixed_array",
