@@ -158,10 +158,15 @@ class Executor {
   // internal to the implementation, so the caller must make sure that
   // 'callback' doesn't block or take too long.
   //
-  // This is an implementation helper for use by ScheduleAt().  eg:
-  //   void ThreadPool::ScheduleAt(absl::Time when,
+  // This is an implementation helper for use by ScheduleAt().  The call cannot
+  // be cancelled, so a 'callback' that captures this Executor still runs if
+  // the Executor is destroyed before 'when'.  Implementations that must
+  // tolerate destruction with delayed calls pending should use AddAfterHelper.
+  //
+  // Example usage:
+  //   void MyExecutor::ScheduleAt(absl::Time when,
   //                               absl::AnyInvocable<void() &&> cl) {
-  //     DelayUntil(when, absl::bind_front(&ThreadPool::NonBlockingSchedule,
+  //     DelayUntil(when, absl::bind_front(&MyExecutor::NonBlockingSchedule,
   //                                       this, std::move(cl)));
   //   }
 #ifndef SWIG
