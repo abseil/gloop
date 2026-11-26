@@ -276,8 +276,12 @@ MemBlock::Stats MemBlock::GetStats() const {
   return stats;
 }
 
+// MemBlock storage only holds bytes. `sizeof(char) * length` lets
+// -fsanitize=alloc-token (<link>) infer `char` and place the
+// block in the pointer-free partition instead of the fallback (pointer-
+// containing) partition used for untyped allocations.
 MallocedMemBlock::MallocedMemBlock(size_t length)
-    : MemBlock(malloc(length), length) {
+    : MemBlock(malloc(sizeof(char) * length), length) {
   assert(orig_data() != nullptr);  // Out of memory
 }
 
@@ -420,9 +424,11 @@ int64_t MMappedMemBlock::TotalMappedBytes() {
 
 NoCleanupMemBlock::~NoCleanupMemBlock() = default;
 
+// See MallocedMemBlock for why the size is spelled `sizeof(char) * length`.
 AlignedMemBlock::AlignedMemBlock(size_t length, size_t alignment)
     : MemBlock(length == 0 ? nullptr
-                           : operator new(length, std::align_val_t{alignment}),
+                           : operator new(sizeof(char) * length,
+                                          std::align_val_t{alignment}),
                length),
       alignment_(std::align_val_t{alignment}) {
   CHECK_EQ(0u, alignment & (alignment - 1))
