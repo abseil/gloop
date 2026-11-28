@@ -368,6 +368,11 @@ TEST(UniqueArrayTest, HardenedIndexing) {
 #if !defined(NDEBUG) || ABSL_OPTION_HARDENED
   auto buffer = MakeUniqueArray<int>(kArraySize);
   EXPECT_DEATH([[maybe_unused]] int result = buffer[kArraySize], "");
+  auto non_trivial_buffer = MakeUniqueArray<std::vector<int>>(kArraySize);
+  non_trivial_buffer[kArraySize - 1].push_back(42);
+  EXPECT_THAT(non_trivial_buffer[kArraySize - 1], ElementsAre(42));
+  EXPECT_DEATH([[maybe_unused]] auto& result = non_trivial_buffer[kArraySize],
+               "");
 #endif
 }
 
