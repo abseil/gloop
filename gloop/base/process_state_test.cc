@@ -564,6 +564,8 @@ TEST(StackTrace, FromFailureSignalHandlerOnMainThread) {
 #endif
   const char* regex =
       "anonymous namespace.*::StackTrace_FromFailureSignalHandlerOnMainThread";
+  // Don't let the crash handler's watchdog abort a slow child.
+  absl::SetFlag(&FLAGS_alarm_on_failure, false);
   EXPECT_DEATH(Crash(), regex);
 }
 
@@ -632,6 +634,8 @@ TEST(StackTraceDeathTest, GetStackTraceWithContext_FramelessLeafFunction) {
   // proper stack frame).
   //
   // TODO: Check for a Trap2 frame here.
+  // Don't let the crash handler's watchdog abort a slow child.
+  absl::SetFlag(&FLAGS_alarm_on_failure, false);
   EXPECT_DEATH(Trap1(), "TrapLeaf(.|\\n)*Trap1");
 }
 
