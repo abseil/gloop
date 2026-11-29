@@ -494,7 +494,8 @@ extern void ImmediateAbortSignalHandlerForTesting(int signo);
 // Verify that "See <link>" is *not* emitted when we are
 // merely executing on alternate stack and don't have actual stack overflow.
 // See b/77328589.
-TEST(ProcessState, FailureSignalHandlerNoStackOverflowMessageOnAlternateStack) {
+TEST(ProcessStateDeathTest,
+     FailureSignalHandlerNoStackOverflowMessageOnAlternateStack) {
   auto crash_on_alternate_stack = [] {
     // gUnit suppresses failure output in DEATH tests by default.
     // Re-enable it.
@@ -517,7 +518,7 @@ TEST(ProcessState, FailureSignalHandlerNoStackOverflowMessageOnAlternateStack) {
   EXPECT_DEATH(crash_on_alternate_stack(), Not(HasSubstr("STACK OVERFLOW")));
 }
 
-TEST(ProcessState, ImmediateAbortSignalHandlerUnblocksSignal) {
+TEST(ProcessStateDeathTest, ImmediateAbortSignalHandlerUnblocksSignal) {
   // Block `SIGABRT`.
   sigset_t sa_mask;
   sigemptyset(&sa_mask);
@@ -557,20 +558,21 @@ static void FunctionWhichCausesStackOverflow(int per_frame_size = 0) {
 }
 
 // Verify that a crash unwinds all the way to the test method.
-TEST(StackTrace, FromFailureSignalHandlerOnMainThread) {
+TEST(StackTraceDeathTest, FromFailureSignalHandlerOnMainThread) {
 // TODO: Re-enable under TSAN once we can fix the test in OSS
 #ifdef ABSL_HAVE_THREAD_SANITIZER
   GTEST_SKIP() << "Message from TSAN interferes with the test.";
 #endif
   const char* regex =
-      "anonymous namespace.*::StackTrace_FromFailureSignalHandlerOnMainThread";
+      "anonymous namespace.*::"
+      "StackTraceDeathTest_FromFailureSignalHandlerOnMainThread";
   // Don't let the crash handler's watchdog abort a slow child.
   absl::SetFlag(&FLAGS_alarm_on_failure, false);
   EXPECT_DEATH(Crash(), regex);
 }
 
 // Verify that a stack overflow shows the function involved.
-TEST(StackTrace, FromStackOverflowOnMainThread) {
+TEST(StackTraceDeathTest, FromStackOverflowOnMainThread) {
 #ifdef ABSL_HAVE_THREAD_SANITIZER
   // Tsan doesn't give a nice stack trace on stack overflow =(
   const char* regex = "";
@@ -599,7 +601,7 @@ void CreateThreadAndCrash() {
 }
 
 // Verify that a crash unwinds all the way to the test method.
-TEST(StackTrace, FromFailureSignalHandlerOnOtherThread) {
+TEST(StackTraceDeathTest, FromFailureSignalHandlerOnOtherThread) {
 // TODO: Re-enable under TSAN once we can fix the test in OSS
 #ifdef ABSL_HAVE_THREAD_SANITIZER
   GTEST_SKIP() << "Message from TSAN interferes with the test.";
