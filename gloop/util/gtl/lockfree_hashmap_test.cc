@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -522,6 +523,133 @@ TEST(LockFreeHashTest, RandomSequential) {
     (void)write(1, ".", 1);
   }
 }
+
+void BM_LookupHitInt64(benchmark::State& state) {
+  const int64_t n = state.range(0);
+  LockFreeHashMap<int64_t, int64_t> h;
+  std::vector<int64_t> keys;
+  keys.reserve(n);
+  for (int64_t i = 0; i < n; ++i) {
+    const int64_t k = static_cast<int64_t>(
+        static_cast<uint64_t>(i) * uint64_t{0x9e3779b97f4a7c15} + 17);
+    h.insert({k, i});
+    keys.push_back(k);
+  }
+  absl::InsecureBitGen gen;
+  std::shuffle(keys.begin(), keys.end(), gen);
+  size_t idx = 0;
+  for (auto s : state) {
+    auto it = h.find(keys[idx]);
+    benchmark::DoNotOptimize(it != h.end() ? it->second : -1);
+    if (++idx == keys.size()) idx = 0;
+  }
+}
+BENCHMARK(BM_LookupHitInt64)->Arg(64)->Arg(512)->Arg(4096)->Arg(32768);
+
+void BM_LookupMissInt64(benchmark::State& state) {
+  const int64_t n = state.range(0);
+  LockFreeHashMap<int64_t, int64_t> h;
+  std::vector<int64_t> miss_keys;
+  miss_keys.reserve(n);
+  for (int64_t i = 0; i < n; ++i) {
+    h.insert({i * 2, i});
+    miss_keys.push_back(i * 2 + 1);
+  }
+  absl::InsecureBitGen gen;
+  std::shuffle(miss_keys.begin(), miss_keys.end(), gen);
+  size_t idx = 0;
+  for (auto s : state) {
+    auto it = h.find(miss_keys[idx]);
+    bool found = (it != h.end());
+    benchmark::DoNotOptimize(found);
+    if (++idx == miss_keys.size()) idx = 0;
+  }
+}
+BENCHMARK(BM_LookupMissInt64)->Arg(64)->Arg(512)->Arg(4096)->Arg(32768);
+
+void BM_LookupHitString(benchmark::State& state) {
+  const int n = state.range(0);
+  LockFreeHashMap<std::string, int64_t> h;
+  std::vector<std::string> keys;
+  keys.reserve(n);
+  for (int i = 0; i < n; ++i) {
+    std::string k = "yt_vid_" + std::to_string(100000000 + i);
+    h.insert({k, i});
+    keys.push_back(std::move(k));
+  }
+  absl::InsecureBitGen gen;
+  std::shuffle(keys.begin(), keys.end(), gen);
+  size_t idx = 0;
+  for (auto s : state) {
+    auto it = h.find(keys[idx]);
+    benchmark::DoNotOptimize(it != h.end() ? it->second : -1);
+    if (++idx == keys.size()) idx = 0;
+  }
+}
+BENCHMARK(BM_LookupHitString)->Arg(64)->Arg(512)->Arg(4096)->Arg(32768);
+
+void BM_LookupMissString(benchmark::State& state) {
+  const int n = state.range(0);
+  LockFreeHashMap<std::string, int64_t> h;
+  std::vector<std::string> miss_keys;
+  miss_keys.reserve(n);
+  for (int i = 0; i < n; ++i) {
+    h.insert({"yt_vid_" + std::to_string(100000000 + i), i});
+    miss_keys.push_back("yt_mis_" + std::to_string(100000000 + i));
+  }
+  absl::InsecureBitGen gen;
+  std::shuffle(miss_keys.begin(), miss_keys.end(), gen);
+  size_t idx = 0;
+  for (auto s : state) {
+    auto it = h.find(miss_keys[idx]);
+    bool found = (it != h.end());
+    benchmark::DoNotOptimize(found);
+    if (++idx == miss_keys.size()) idx = 0;
+  }
+}
+BENCHMARK(BM_LookupMissString)->Arg(64)->Arg(512)->Arg(4096)->Arg(32768);
+
+void BM_LookupPostChurnInt64(benchmark::State& state) {
+  const int64_t n = state.range(0);
+  LockFreeHashMap<int64_t, int64_t> h;
+  std::vector<int64_t> keys;
+  keys.reserve(n);
+  for (int64_t i = 0; i < n * 2; ++i) {
+    h.insert({i, i});
+  }
+  for (int64_t i = 0; i < n; ++i) {
+    h.erase(i * 2);
+    keys.push_back(i * 2 + 1);
+  }
+  h.RunGC();
+  absl::InsecureBitGen gen;
+  std::shuffle(keys.begin(), keys.end(), gen);
+  size_t idx = 0;
+  for (auto s : state) {
+    auto it = h.find(keys[idx]);
+    benchmark::DoNotOptimize(it != h.end() ? it->second : -1);
+    if (++idx == keys.size()) idx = 0;
+  }
+}
+BENCHMARK(BM_LookupPostChurnInt64)->Arg(512)->Arg(4096);
+
+void BM_IterateInt64(benchmark::State& state) {
+  const int64_t n = state.range(0);
+  LockFreeHashMap<int64_t, int64_t> h;
+  for (int64_t i = 0; i < n; ++i) {
+    const int64_t k = static_cast<int64_t>(
+        static_cast<uint64_t>(i) * uint64_t{0x9e3779b97f4a7c15} + 17);
+    h.insert({k, i});
+  }
+  for (auto s : state) {
+    int64_t sum = 0;
+    for (const auto& [k, v] : h) {
+      sum += v;
+    }
+    benchmark::DoNotOptimize(sum);
+  }
+}
+BENCHMARK(BM_IterateInt64)->Arg(64)->Arg(512)->Arg(4096);
 
 }  // namespace
 }  // namespace gtl
