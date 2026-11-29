@@ -49,6 +49,9 @@
 #include "gmock/gmock.h"
 #include "google/protobuf/map.h"
 #include "gtest/gtest.h"
+#ifdef ABSL_HAVE_EXCEPTIONS
+#include <stdexcept>
+#endif
 
 namespace gtl {
 namespace {
@@ -100,6 +103,12 @@ class IteratorWithMember {
   Member m_;
 };
 
+// sizeof(MediumTrivialIterator) is between 2*sizeof(void*) and 4*sizeof(void*)
+// (inline storage with trivial destruction, exercising the inline non-fast
+// CopyAndDestroy path).
+template <typename V>
+using MediumTrivialIterator = IteratorWithMember<V, std::array<void*, 2>>;
+
 // sizeof(BigIterator) should be large enough to prevent MapView::iterator from
 // using inline storage.
 template <typename V>
@@ -113,6 +122,58 @@ struct NonTrivialObject {
 // non-trivial object.
 template <typename V>
 using NonTrivialIterator = IteratorWithMember<V, NonTrivialObject>;
+
+struct ThrowingMoveObject {
+  ThrowingMoveObject() = default;
+  ThrowingMoveObject(const ThrowingMoveObject&) = default;
+  ThrowingMoveObject(ThrowingMoveObject&&) noexcept(false) {}
+  ThrowingMoveObject& operator=(const ThrowingMoveObject&) = default;
+  ThrowingMoveObject& operator=(ThrowingMoveObject&&) noexcept(false) {
+    return *this;
+  }
+  int payload = 42;
+};
+
+// ThrowingMoveIterator fits in inline size but has a potentially-throwing move
+// constructor, so MapView::iterator falls back to heap storage to preserve
+// noexcept move operations.
+template <typename V>
+using ThrowingMoveIterator = IteratorWithMember<V, ThrowingMoveObject>;
+
+#ifdef ABSL_HAVE_EXCEPTIONS
+struct ThrowingCopyState {
+  int live_count = 0;
+  bool throw_on_copy = false;
+};
+
+template <size_t ExtraWords>
+struct ThrowingCopyObject {
+  static ThrowingCopyState* state;
+
+  ThrowingCopyObject() { ++state->live_count; }
+  ThrowingCopyObject(const ThrowingCopyObject&) {
+    if (state->throw_on_copy) {
+      throw std::runtime_error("copy failed");
+    }
+    ++state->live_count;
+  }
+  ThrowingCopyObject(ThrowingCopyObject&&) noexcept { ++state->live_count; }
+  ThrowingCopyObject& operator=(const ThrowingCopyObject&) = default;
+  ThrowingCopyObject& operator=(ThrowingCopyObject&&) noexcept = default;
+  ~ThrowingCopyObject() { --state->live_count; }
+
+  std::array<void*, ExtraWords> padding{};
+};
+
+template <size_t ExtraWords>
+ThrowingCopyState* ThrowingCopyObject<ExtraWords>::state = nullptr;
+
+template <typename V>
+using InlineThrowingCopyIterator = IteratorWithMember<V, ThrowingCopyObject<0>>;
+
+template <typename V>
+using HeapThrowingCopyIterator = IteratorWithMember<V, ThrowingCopyObject<30>>;
+#endif  // ABSL_HAVE_EXCEPTIONS
 
 // A simple, partial implementation of a map that works with the above
 // iterators.
@@ -219,21 +280,23 @@ template <typename M>
 class MapViewTest : public ::testing::Test {};
 
 using MapTypes = ::testing::Types<
-    std::initializer_list<std::pair<const int, int>>,                     //
-    std::map<int, int>,                                                   //
-    absl::flat_hash_map<int, int>,                                        //
-    std::unordered_map<int, int>,                                         //
-    google::protobuf::Map<int, int>,                                      //
-    gtl::flat_map<int, int>,                                              //
-    std::map<std::string, int>,                                           //
-    absl::flat_hash_map<int, std::string>,                                //
-    std::unordered_map<std::string, int>,                                 //
-    google::protobuf::Map<std::string, int>,                              //
-    gtl::flat_map<std::string, int>,                                      //
-    SlowFlatMap<int, int>,                                                //
-    SlowFlatMap<std::string, int>,                                        //
-    SlowFlatMap<int, int, BigIterator<std::pair<const int, int>>>,        //
-    SlowFlatMap<int, int, NonTrivialIterator<std::pair<const int, int>>>  //
+    std::initializer_list<std::pair<const int, int>>,  //
+    std::map<int, int>,                                //
+    absl::flat_hash_map<int, int>,                     //
+    std::unordered_map<int, int>,                      //
+    google::protobuf::Map<int, int>,                   //
+    gtl::flat_map<int, int>,                           //
+    std::map<std::string, int>,                        //
+    absl::flat_hash_map<int, std::string>,             //
+    std::unordered_map<std::string, int>,              //
+    google::protobuf::Map<std::string, int>,           //
+    gtl::flat_map<std::string, int>,                   //
+    SlowFlatMap<int, int>,                             //
+    SlowFlatMap<std::string, int>,                     //
+    SlowFlatMap<int, int, MediumTrivialIterator<std::pair<const int, int>>>,
+    SlowFlatMap<int, int, BigIterator<std::pair<const int, int>>>,
+    SlowFlatMap<int, int, NonTrivialIterator<std::pair<const int, int>>>,
+    SlowFlatMap<int, int, ThrowingMoveIterator<std::pair<const int, int>>>  //
     >;
 
 TEST(MapViewTest, InitializerList) {
@@ -255,6 +318,27 @@ TEST(MapViewDeathTest, AtThrows) {
   std::map<int, int> m;
   auto mv = MakeMapView(m);
   ABSL_BASE_INTERNAL_EXPECT_FAIL(mv.at(1), std::out_of_range,
+                                 "failed bounds check");
+}
+
+TEST(MapViewDeathTest, AtThrowsOnMissingKeys) {
+  absl::flat_hash_map<int, int> int_map = {{1, 10}, {2, 20}};
+  MapView<int, int> int_view(int_map);
+  ABSL_BASE_INTERNAL_EXPECT_FAIL(int_view.at(3), std::out_of_range,
+                                 "failed bounds check");
+
+  absl::flat_hash_map<std::string, int> str_map = {{"a", 1}, {"b", 2}};
+  MapView<std::string, int> str_view(str_map);
+  ABSL_BASE_INTERNAL_EXPECT_FAIL(str_view.at("missing"), std::out_of_range,
+                                 "failed bounds check");
+  ABSL_BASE_INTERNAL_EXPECT_FAIL(str_view.at(std::string("missing")),
+                                 std::out_of_range, "failed bounds check");
+
+  SlowFlatMap<int, int, BigIterator<std::pair<const int, int>>> big_map;
+  big_map.emplace(1, 100);
+  MapView<int, int> big_view(big_map);
+  EXPECT_EQ(big_view.at(1), 100);
+  ABSL_BASE_INTERNAL_EXPECT_FAIL(big_view.at(2), std::out_of_range,
                                  "failed bounds check");
 }
 
@@ -369,6 +453,118 @@ TYPED_TEST(MapViewTest, IteratorCopy) {
     }
   }
 }
+
+TYPED_TEST(MapViewTest, IteratorMoveAndSelfAssign) {
+  auto m = FilledContainerFactory<TypeParam>().make();
+  auto mv = MakeMapView(m);
+  using Iter = typename decltype(mv)::iterator;
+  static_assert(std::is_nothrow_move_constructible_v<Iter>);
+  static_assert(std::is_nothrow_move_assignable_v<Iter>);
+
+  for (auto it = mv.begin(); it != mv.end(); ++it) {
+    // Move construct from a valid iterator.
+    auto it_copy = it;
+    auto it_moved = std::move(it_copy);
+    EXPECT_EQ(it_moved, it);
+    EXPECT_EQ(&*it_moved, &*it);
+
+    // Move assign onto a default-constructed (end) iterator.
+    auto it_dest = mv.end();
+    it_dest = std::move(it_moved);
+    EXPECT_EQ(it_dest, it);
+    EXPECT_EQ(&*it_dest, &*it);
+
+    // Move assign onto an already-active iterator.
+    auto it_active = mv.begin();
+    it_active = std::move(it_dest);
+    EXPECT_EQ(it_active, it);
+    EXPECT_EQ(&*it_active, &*it);
+
+    // Self-copy and self-move assignment must remain valid (no use-after-free).
+    auto& self_ref = it_active;
+    it_active = self_ref;
+    EXPECT_EQ(it_active, it);
+    EXPECT_EQ(&*it_active, &*it);
+    it_active = std::move(self_ref);
+    EXPECT_EQ(it_active, it);
+    EXPECT_EQ(&*it_active, &*it);
+
+    auto next_it = it;
+    ++next_it;
+    ++it_active;
+    EXPECT_EQ(it_active, next_it);
+  }
+
+  // Exercise copy/move/self-assign on an iterator advanced all the way to end()
+  // and on a default-constructed end() iterator.
+  auto it_at_end = mv.begin();
+  while (it_at_end != mv.end()) ++it_at_end;
+  auto end_copy = it_at_end;
+  auto end_moved = std::move(end_copy);
+  EXPECT_EQ(end_moved, mv.end());
+  auto& end_ref = end_moved;
+  end_moved = end_ref;
+  end_moved = std::move(end_ref);
+  EXPECT_EQ(end_moved, mv.end());
+
+  auto default_end = mv.end();
+  auto moved_default_end = std::move(default_end);
+  EXPECT_EQ(moved_default_end, mv.end());
+}
+
+#ifdef ABSL_HAVE_EXCEPTIONS
+template <typename ThrowingIter>
+void VerifyCopyAssignExceptionSafety(ThrowingCopyState& state) {
+  SlowFlatMap<int, int, ThrowingIter> m;
+  m.emplace(1, 10);
+  m.emplace(2, 20);
+  MapView<int, int> mv(m);
+
+  {
+    auto dst = mv.begin();
+    auto src = mv.begin();
+    ++src;
+    EXPECT_EQ(state.live_count, 2);
+
+    // Copy-assigning onto an active non-fast iterator when copy throws must
+    // destroy `dst` exactly once and leave `dst` in a valid end() state.
+    state.throw_on_copy = true;
+    EXPECT_THROW(dst = src, std::runtime_error);
+    state.throw_on_copy = false;
+    EXPECT_EQ(dst, mv.end());
+    EXPECT_EQ(state.live_count, 1);
+
+    // Assigning onto a fast iterator when copy throws must also leave `dst`
+    // in a valid end() state without leaking or double-destroying.
+    absl::flat_hash_map<int, int> fast_map = {{1, 10}};
+    MapView<int, int> fast_mv(fast_map);
+    auto fast_dst = fast_mv.begin();
+    state.throw_on_copy = true;
+    EXPECT_THROW(fast_dst = src, std::runtime_error);
+    state.throw_on_copy = false;
+    EXPECT_EQ(fast_dst, mv.end());
+    EXPECT_EQ(state.live_count, 1);
+  }
+  EXPECT_EQ(state.live_count, 0);
+}
+
+TEST(MapViewTest, IteratorCopyAssignExceptionSafety) {
+  {
+    SCOPED_TRACE("InlineThrowingCopyIterator");
+    ThrowingCopyState inline_state;
+    ThrowingCopyObject<0>::state = &inline_state;
+    VerifyCopyAssignExceptionSafety<
+        InlineThrowingCopyIterator<std::pair<const int, int>>>(inline_state);
+  }
+  {
+    SCOPED_TRACE("HeapThrowingCopyIterator");
+    ThrowingCopyState heap_state;
+    ThrowingCopyObject<30>::state = &heap_state;
+    VerifyCopyAssignExceptionSafety<
+        HeapThrowingCopyIterator<std::pair<const int, int>>>(heap_state);
+  }
+}
+#endif  // ABSL_HAVE_EXCEPTIONS
 
 TYPED_TEST(MapViewTest, At) {
   auto m = FilledContainerFactory<TypeParam>().make();
