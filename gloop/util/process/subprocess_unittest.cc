@@ -571,58 +571,6 @@ TEST_F(SubProcessTest, WaitDelayed) {
   delay_mu.unlock();
 }
 
-// -----------------------------------------------------------
-
-//  Some kernels have problems with wait, if the child process is being
-//  traced at the same time. Verify that SubProcess::Wait() can work around
-//  this problem.
-
-#if 0
-//  Unfortunately, it appears that when trying hard enough, it is still
-//  possible to trigger the kernel bug. This causes flaky test behavior.
-//  As there is really not much we can do, this test is not actually
-//  providing any more data. We might as well remove it.
-//  See http://b/issue?id=2749071 for a more detailed discussion
-
-TEST_F(SubProcessTest, BuggyWait) {
-  SubProcess sp;
-  sp.SetChannelAction(CHAN_STDIN, ACTION_CLOSE);
-  sp.SetChannelAction(CHAN_STDOUT, ACTION_CLOSE);
-  sp.SetChannelAction(CHAN_STDERR, ACTION_CLOSE);
-  sp.SetExitCallback(ExitHandlerCallback());
-  const char * args[] = { "sleep", "3", nullptr };
-  sp.SetProgram("/bin/sleep", args);
-  sp.Start();
-
-  int fd[2];
-  CHECK(!pipe(fd));
-  int data = sp.pid();
-
-  pid_t pid = sys_fork();
-  CHECK_GE(pid, 0) << "fork() failed";
-
-  if (pid == 0) {
-    if (sys_ptrace(PTRACE_ATTACH, data, 0, 0) < 0 ||
-        sys_waitpid(pid, nullptr, __WALL) < 0) {
-      data = -1;
-      while (sys_write(fd[1], &data, sizeof(data)) < 0 && errno == EINTR) {}
-      sys__exit(1);
-    }
-    while (sys_write(fd[1], &data, sizeof(data)) < 0 && errno == EINTR) {}
-    sys_poll(0, 0, 3000);
-    sys_ptrace_detach(data);
-    sys__exit(0);
-  } else {
-    while (read(fd[0], &data, sizeof(data)) < 0 && errno == EINTR) {}
-    CHECK(sp.CheckRunning());
-    CHECK(sp.Wait());
-    CHECK(!sp.CheckRunning());
-    CHECK(sp.exit_normal());
-    waitpid(pid, nullptr, 0);
-  }
-}
-#endif
-
 TEST_F(SubProcessTest, BadFile) {
   SubProcess sp1;
   sp1.SetChannelAction(CHAN_STDIN, ACTION_PIPE);
