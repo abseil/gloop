@@ -1770,9 +1770,8 @@ cc_library(
 
 cc_test(
     name = "process_state_test",
-    # ~45 death tests, each re-executing the binary. Usually ~10s even under
-    # -c dbg --config=ubsan, but can exceed the small (60s) timeout on a loaded
-    # machine.
+    # ~45 death tests, each re-executing the binary. A loaded machine can
+    # stretch a shard past the small (60s) timeout.
     size = "medium",
     srcs = ["process_state_test.cc"],
     features = [
@@ -1781,6 +1780,7 @@ cc_test(
         # Turn that feature off for this test.
         "-stack_auto_init_pattern",
     ],
+    shard_count = 4,  # Spread the death tests out.
     deps = [
         ":config",
         ":process_state",
