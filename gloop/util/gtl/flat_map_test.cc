@@ -1662,7 +1662,107 @@ TEST(FlatMapTest, ConstexprEqualRange) {
   EXPECT_TRUE(absl::meta_internal::HasConstexprEvaluation(
       [] { return ConstMap().equal_range(1); }));
 }
+
+TEST(FlatMapTest, ConstexprNonEmptyLookupAndStringKeys) {
+  EXPECT_TRUE(absl::meta_internal::HasConstexprEvaluation([] {
+    constexpr auto kMap = fixed_flat_map_of<int, int>(
+        {{1, 10}, {3, 30}, {5, 50}, {7, 70}, {9, 90}});
+    auto rng = kMap.equal_range(5);
+    return kMap.find(7)->second + (rng.second - rng.first) +
+           (kMap.find(4) == kMap.end());
+  }));
+  EXPECT_TRUE(absl::meta_internal::HasConstexprEvaluation([] {
+    constexpr auto kMap = fixed_flat_map_of<absl::string_view, int>(
+        {{"foo", 1}, {"bar", 2}, {"baz", 3}, {"qux", 4}});
+    auto rng = kMap.equal_range("baz");
+    return kMap.find("foo")->second + (rng.second - rng.first) +
+           (kMap.find("missing") == kMap.end());
+  }));
+}
 #endif  // __cpp_lib_constexpr_algorithms
+
+TEST(FlatMapTest, EqualRangeAndLookupAllBoundarySizes) {
+  for (int n : {0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65}) {
+    flat_map<int, int> m;
+    for (int i = 0; i < n; ++i) m.emplace(i * 2 + 1, i * 10);
+    for (int k = 0; k <= n * 2 + 1; ++k) {
+      auto lb = m.lower_bound(k);
+      auto ub = m.upper_bound(k);
+      auto er = m.equal_range(k);
+      EXPECT_EQ(er.first, lb);
+      EXPECT_EQ(er.second, ub);
+      if (k % 2 == 1 && k < n * 2) {
+        ASSERT_NE(m.find(k), m.end());
+        EXPECT_EQ(m.find(k), lb);
+        EXPECT_EQ(ub - lb, 1);
+      } else {
+        EXPECT_EQ(m.find(k), m.end());
+        EXPECT_EQ(lb, ub);
+      }
+    }
+  }
+
+  flat_map<std::string, int> sm = {
+      {"", 0}, {"a", 1}, {std::string("a\0b", 3), 2}, {"b", 3}, {"c", 4}};
+  EXPECT_EQ(sm.find("a")->second, 1);
+  EXPECT_EQ(sm.find(absl::string_view("a\0b", 3))->second, 2);
+  EXPECT_EQ(sm.find("ab"), sm.end());
+  auto er_hit = sm.equal_range(absl::string_view("b"));
+  EXPECT_EQ(er_hit.first, sm.find("b"));
+  EXPECT_EQ(er_hit.second - er_hit.first, 1);
+  auto er_miss = sm.equal_range(absl::string_view("bb"));
+  EXPECT_EQ(er_miss.first, sm.find("c"));
+  EXPECT_EQ(er_miss.second, er_miss.first);
+}
+
+TEST(FlatMapTest, TransparentMultiMatchEqualRangeAndCustomStdLess) {
+  struct TransparentFirstCmp {
+    using is_transparent = void;
+    bool operator()(const std::pair<int, int>& a,
+                    const std::pair<int, int>& b) const {
+      return a < b;
+    }
+    bool operator()(const std::pair<int, int>& a, int k) const {
+      return a.first < k;
+    }
+    bool operator()(int k, const std::pair<int, int>& b) const {
+      return k < b.first;
+    }
+  };
+
+  flat_map<std::pair<int, int>, int, TransparentFirstCmp> m = {
+      {{1, 10}, 100}, {{1, 20}, 200}, {{1, 30}, 300},
+      {{2, 10}, 400}, {{4, 10}, 500}, {{4, 20}, 600}};
+  for (int k : {0, 1, 2, 3, 4, 5}) {
+    auto er = m.equal_range(k);
+    EXPECT_EQ(er.first, m.lower_bound(k));
+    EXPECT_EQ(er.second, m.upper_bound(k));
+  }
+  auto er1 = m.equal_range(1);
+  ASSERT_EQ(er1.second - er1.first, 3);
+  EXPECT_EQ(er1.first->second, 100);
+  EXPECT_EQ((er1.first + 1)->second, 200);
+  EXPECT_EQ((er1.first + 2)->second, 300);
+
+  struct ReverseString {
+    ReverseString(const std::string& s) : val(s) {}  // NOLINT
+    ReverseString(absl::string_view s) : val(s) {}   // NOLINT
+    bool operator<(const ReverseString& other) const { return val > other.val; }
+    std::string val;
+  };
+  flat_map<std::string, int, std::less<ReverseString>> rm = {
+      {"alpha", 1}, {"beta", 2}, {"gamma", 3}};
+  EXPECT_THAT(rm,
+              ElementsAre(Pair("gamma", 3), Pair("beta", 2), Pair("alpha", 1)));
+  ASSERT_NE(rm.find("alpha"), rm.end());
+  EXPECT_EQ(rm.find("alpha")->second, 1);
+  ASSERT_NE(rm.find("gamma"), rm.end());
+  EXPECT_EQ(rm.find("gamma")->second, 3);
+  EXPECT_EQ(rm.find("delta"), rm.end());
+  auto r_er = rm.equal_range("beta");
+  ASSERT_EQ(r_er.second - r_er.first, 1);
+  EXPECT_EQ(r_er.first->second, 2);
+}
 
 template <class, class = void>
 struct IsTransparent : std::false_type {};

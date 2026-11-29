@@ -1160,7 +1160,113 @@ TEST(FlatSetTest, ConstexprEqualRange) {
   EXPECT_TRUE(absl::meta_internal::HasConstexprEvaluation(
       [] { return Set().equal_range(1); }));
 }
+
+TEST(FlatSetTest, ConstexprNonEmptyLookupAndStringKeys) {
+  EXPECT_TRUE(absl::meta_internal::HasConstexprEvaluation([] {
+    constexpr auto kSet = fixed_flat_set_of<int>({1, 3, 5, 7, 9});
+    auto rng = kSet.equal_range(5);
+    return kSet.contains(7) && !kSet.contains(4) &&
+           (rng.second - rng.first == 1);
+  }));
+  EXPECT_TRUE(absl::meta_internal::HasConstexprEvaluation([] {
+    constexpr auto kSet =
+        fixed_flat_set_of<absl::string_view>({"foo", "bar", "baz", "qux"});
+    auto rng = kSet.equal_range("baz");
+    return kSet.contains("foo") && !kSet.contains("missing") &&
+           (rng.second - rng.first == 1);
+  }));
+}
 #endif  // __cpp_lib_constexpr_algorithms
+
+TEST(FlatSetTest, EqualRangeAndLookupAllBoundarySizes) {
+  for (int n : {0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65}) {
+    flat_set<int> s;
+    for (int i = 0; i < n; ++i) s.insert(i * 2 + 1);
+    for (int k = 0; k <= n * 2 + 1; ++k) {
+      auto lb = s.lower_bound(k);
+      auto ub = s.upper_bound(k);
+      auto er = s.equal_range(k);
+      EXPECT_EQ(er.first, lb);
+      EXPECT_EQ(er.second, ub);
+      if (k % 2 == 1 && k < n * 2) {
+        EXPECT_TRUE(s.contains(k));
+        EXPECT_EQ(s.find(k), lb);
+        EXPECT_EQ(ub - lb, 1);
+      } else {
+        EXPECT_FALSE(s.contains(k));
+        EXPECT_EQ(s.find(k), s.end());
+        EXPECT_EQ(lb, ub);
+      }
+    }
+  }
+
+  flat_set<std::string> ss = {"", "a", std::string("a\0b", 3), "b", "c"};
+  EXPECT_TRUE(ss.contains("a"));
+  EXPECT_TRUE(ss.contains(absl::string_view("a\0b", 3)));
+  EXPECT_FALSE(ss.contains("ab"));
+  auto er_hit = ss.equal_range(absl::string_view("b"));
+  EXPECT_EQ(er_hit.first, ss.find("b"));
+  EXPECT_EQ(er_hit.second - er_hit.first, 1);
+  auto er_miss = ss.equal_range(absl::string_view("bb"));
+  EXPECT_EQ(er_miss.first, ss.find("c"));
+  EXPECT_EQ(er_miss.second, er_miss.first);
+}
+
+TEST(FlatSetTest, BoolProxyReferenceConstruction) {
+  flat_set<bool> s = {true, false};
+  EXPECT_THAT(s, ElementsAre(false, true));
+  flat_set<bool> s2 = {true, false, true, false, true};
+  EXPECT_THAT(s2, ElementsAre(false, true));
+}
+
+TEST(FlatSetTest, TransparentMultiMatchEqualRangeAndCustomStdLess) {
+  struct TransparentFirstCmp {
+    using is_transparent = void;
+    bool operator()(const std::pair<int, int>& a,
+                    const std::pair<int, int>& b) const {
+      return a < b;
+    }
+    bool operator()(const std::pair<int, int>& a, int k) const {
+      return a.first < k;
+    }
+    bool operator()(int k, const std::pair<int, int>& b) const {
+      return k < b.first;
+    }
+  };
+
+  flat_set<std::pair<int, int>, TransparentFirstCmp> s = {
+      {1, 10}, {1, 20}, {1, 30}, {2, 10}, {4, 10}, {4, 20}};
+  for (int k : {0, 1, 2, 3, 4, 5}) {
+    auto er = s.equal_range(k);
+    EXPECT_EQ(er.first, s.lower_bound(k));
+    EXPECT_EQ(er.second, s.upper_bound(k));
+  }
+  auto er1 = s.equal_range(1);
+  const std::vector<std::pair<int, int>> got1(er1.first, er1.second);
+  EXPECT_THAT(got1, ElementsAre(Pair(1, 10), Pair(1, 20), Pair(1, 30)));
+  auto er2 = s.equal_range(2);
+  const std::vector<std::pair<int, int>> got2(er2.first, er2.second);
+  EXPECT_THAT(got2, ElementsAre(Pair(2, 10)));
+  auto er3 = s.equal_range(3);
+  EXPECT_EQ(er3.first, er3.second);
+
+  struct ReverseString {
+    ReverseString(const std::string& s) : val(s) {}  // NOLINT
+    ReverseString(absl::string_view s) : val(s) {}   // NOLINT
+    bool operator<(const ReverseString& other) const { return val > other.val; }
+    std::string val;
+  };
+  flat_set<std::string, std::less<ReverseString>> rs = {"alpha", "beta",
+                                                        "gamma"};
+  EXPECT_THAT(rs, ElementsAre("gamma", "beta", "alpha"));
+  EXPECT_TRUE(rs.contains("alpha"));
+  EXPECT_TRUE(rs.contains("beta"));
+  EXPECT_TRUE(rs.contains("gamma"));
+  EXPECT_FALSE(rs.contains("delta"));
+  auto r_er = rs.equal_range("beta");
+  ASSERT_EQ(r_er.second - r_er.first, 1);
+  EXPECT_EQ(*r_er.first, "beta");
+}
 
 TEST(FlatSetTest, NoexceptMove) {
   EXPECT_TRUE(std::is_nothrow_move_constructible_v<gtl::flat_set<int>>);

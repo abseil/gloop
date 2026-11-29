@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstddef>
 #include <cstdlib>
 #include <functional>
 #include <iterator>
@@ -220,7 +221,7 @@ typename Rep::iterator container_emplace(Rep* rep,
 
 template <typename Rep>
 auto erase_non_assignable(Rep* rep, typename Rep::const_iterator it,
-                          int n = 1) {
+                          typename Rep::difference_type n = 1) {
   assert(n > 0);
   auto shift = it - rep->begin();
   for (auto first = rep->begin() + shift, last = rep->end() - n; first != last;
@@ -274,7 +275,8 @@ size_t erase_if_non_assignable(Rep* rep, Predicate pred) {
   }
   size_t n_erased = std::distance(first, last);
   if (n_erased > 0) {
-    erase_non_assignable(rep, first, n_erased);
+    erase_non_assignable(rep, first,
+                         static_cast<typename Rep::difference_type>(n_erased));
   }
   return n_erased;
 }
@@ -292,20 +294,383 @@ size_t container_erase_if(Rep* rep, Predicate pred) {
   }
 }
 
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_unpredictable)
+#define GTL_INTERNAL_FLAT_HAS_UNPREDICTABLE 1
+#endif
+#endif
+
+template <typename Iterator>
+inline constexpr bool kIsRandomAccessIterator = std::is_base_of_v<
+    std::random_access_iterator_tag,
+    typename std::iterator_traits<Iterator>::iterator_category>;
+
+template <typename T>
+inline constexpr bool kIsCheapScalar =
+    std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_pointer_v<T>;
+
+template <typename Cmp>
+struct IsStdLess : std::false_type {};
+template <typename T>
+struct IsStdLess<std::less<T>> : std::true_type {};
+
+template <typename Cmp>
+struct IsStandardScalarOrder : std::false_type {};
+template <typename T>
+struct IsStandardScalarOrder<std::less<T>>
+    : std::bool_constant<std::is_same_v<T, void> || kIsCheapScalar<T>> {};
+template <typename T>
+struct IsStandardScalarOrder<std::greater<T>>
+    : std::bool_constant<std::is_same_v<T, void> || kIsCheapScalar<T>> {};
+
+template <typename Compare>
+struct value_compare;
+
+template <typename T, typename = void>
+struct HasFirstMember : std::false_type {};
+template <typename T>
+struct HasFirstMember<T, std::void_t<decltype(std::declval<const T&>().first)>>
+    : std::true_type {};
+
+template <typename Cmp>
+struct UnwrapValueCompare {
+  static constexpr bool kIsValueCompare = false;
+  using type = Cmp;
+};
+template <typename Cmp>
+struct UnwrapValueCompare<value_compare<Cmp>> {
+  static constexpr bool kIsValueCompare = true;
+  using type = Cmp;
+};
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr bool UseBranchlessBinarySearch() {
+  if constexpr (!kIsRandomAccessIterator<Iterator>) {
+    return false;
+  } else {
+    using Elem =
+        std::remove_cvref_t<typename std::iterator_traits<Iterator>::reference>;
+    using Val = std::remove_cv_t<V>;
+    if constexpr (UnwrapValueCompare<Cmp>::kIsValueCompare) {
+      if constexpr (HasFirstMember<Elem>::value && HasFirstMember<Val>::value) {
+        using EKey =
+            std::remove_cvref_t<decltype(std::declval<const Elem&>().first)>;
+        using VKey =
+            std::remove_cvref_t<decltype(std::declval<const Val&>().first)>;
+        return IsStandardScalarOrder<
+                   typename UnwrapValueCompare<Cmp>::type>::value &&
+               kIsCheapScalar<EKey> && kIsCheapScalar<VKey>;
+      }
+      return false;
+    } else {
+      return IsStandardScalarOrder<Cmp>::value && kIsCheapScalar<Elem> &&
+             kIsCheapScalar<Val>;
+    }
+  }
+}
+
+template <typename Iterator, typename V, typename Cmp>
+inline constexpr bool kUseBranchlessBinarySearch =
+    UseBranchlessBinarySearch<Iterator, V, Cmp>();
+
+template <typename T>
+inline constexpr bool kIsStringViewKey =
+    std::is_same_v<T, std::string> || std::is_same_v<T, absl::string_view>;
+
+template <typename T>
+inline constexpr bool kIsStringViewQuery =
+    kIsStringViewKey<T> || std::is_same_v<std::decay_t<T>, const char*> ||
+    std::is_same_v<std::decay_t<T>, char*>;
+
+template <typename Cmp>
+inline constexpr bool kIsStdLessString =
+    std::is_same_v<Cmp, std::less<void>> ||
+    std::is_same_v<Cmp, std::less<std::string>> ||
+    std::is_same_v<Cmp, std::less<absl::string_view>>;
+
+template <typename Iterator, typename V, typename Cmp>
+inline constexpr bool kUseThreeWayStringSearch =
+    kIsRandomAccessIterator<Iterator> && kIsStdLessString<Cmp> &&
+    kIsStringViewKey<std::remove_cvref_t<
+        typename std::iterator_traits<Iterator>::reference>> &&
+    kIsStringViewQuery<std::remove_cv_t<V>>;
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr bool HasUniqueEquivalentMatch() {
+  using Elem =
+      std::remove_cvref_t<typename std::iterator_traits<Iterator>::value_type>;
+  using Val = std::remove_cvref_t<V>;
+  if constexpr (UnwrapValueCompare<Cmp>::kIsValueCompare) {
+    if constexpr (HasFirstMember<Elem>::value && HasFirstMember<Val>::value) {
+      using EKey =
+          std::remove_cvref_t<decltype(std::declval<const Elem&>().first)>;
+      using VKey =
+          std::remove_cvref_t<decltype(std::declval<const Val&>().first)>;
+      return std::is_same_v<EKey, VKey>;
+    }
+    return false;
+  } else {
+    return std::is_same_v<Elem, Val>;
+  }
+}
+
+// Branchless length-independent binary search for cheap scalar comparisons on
+// random-access iterators. Keeping `len` independent of comparison outcomes
+// breaks the loop-carried length dependency chain, avoids data-dependent
+// loop-exit mispredictions, and lets compilers unroll fixed-size searches.
+template <typename Iterator, typename Pred>
+constexpr Iterator ordered_binary_search_impl(Iterator first, Iterator last,
+                                              Pred pred) {
+  using diff_t = typename std::iterator_traits<Iterator>::difference_type;
+  using usize_t = std::make_unsigned_t<diff_t>;
+  usize_t len = static_cast<usize_t>(last - first);
+  if (len == 0) return first;
+  while (len > 1) {
+    const usize_t half = len >> 1;
+    Iterator mid = first;
+    mid += static_cast<diff_t>(half);
+#ifdef GTL_INTERNAL_FLAT_HAS_UNPREDICTABLE
+    if (!std::is_constant_evaluated()) {
+      if (__builtin_unpredictable(pred(*mid))) {
+        first = mid;
+      }
+    } else {
+      if (pred(*mid)) {
+        first = mid;
+      }
+    }
+#else
+    if (pred(*mid)) {
+      first = mid;
+    }
+#endif
+    len -= half;
+  }
+  if (pred(*first)) {
+    ++first;
+  }
+  return first;
+}
+
+// Expensive comparators (e.g. strings, custom functors) delegate to
+// std::lower_bound to avoid the extra comparison on power-of-two lengths.
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator ordered_lower_bound(Iterator first, Iterator last,
+                                       const V& v, const Cmp& cmp) {
+  if constexpr (kUseBranchlessBinarySearch<Iterator, V, Cmp>) {
+    return ordered_binary_search_impl(
+        first, last, [&](const auto& elem) { return cmp(elem, v); });
+  } else {
+    return std::lower_bound(first, last, v, cmp);
+  }
+}
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator ordered_upper_bound(Iterator first, Iterator last,
+                                       const V& v, const Cmp& cmp) {
+  if constexpr (kUseBranchlessBinarySearch<Iterator, V, Cmp>) {
+    return ordered_binary_search_impl(
+        first, last, [&](const auto& elem) { return !cmp(v, elem); });
+  } else {
+    return std::upper_bound(first, last, v, cmp);
+  }
+}
+
+template <typename Iterator, typename V>
+constexpr std::pair<Iterator, bool> three_way_string_search(Iterator begin,
+                                                            Iterator end,
+                                                            const V& v) {
+  if (begin == end) return {end, false};
+  const absl::string_view target(v);
+  auto lo = begin;
+  auto hi = end;
+  while (lo < hi) {
+    auto mid = lo;
+    mid += (hi - lo) >> 1;
+    const int c = absl::string_view(*mid).compare(target);
+    if (c < 0) {
+      lo = mid;
+      ++lo;
+    } else if (c > 0) {
+      hi = mid;
+    } else {
+      return {mid, true};
+    }
+  }
+  return {lo, false};
+}
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr std::pair<Iterator, Iterator> ordered_equal_range_unique(
+    Iterator begin, Iterator end, const V& v, const Cmp& cmp) {
+  if constexpr (kUseThreeWayStringSearch<Iterator, V, Cmp>) {
+    auto [it, found] = three_way_string_search(begin, end, v);
+    if (found) {
+      auto next = it;
+      ++next;
+      return {it, next};
+    }
+    return {it, it};
+  } else {
+    auto it = ordered_lower_bound(begin, end, v, cmp);
+    if (it != end && !cmp(v, *it)) {
+      auto next = it;
+      ++next;
+      if constexpr (HasUniqueEquivalentMatch<Iterator, V, Cmp>()) {
+        return {it, next};
+      } else {
+        if (next == end || cmp(v, *next)) {
+          return {it, next};
+        }
+        return {it, ordered_upper_bound(next, end, v, cmp)};
+      }
+    }
+    return {it, it};
+  }
+}
+
+// Finds a value in an ordered unique-key sequence.
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator ordered_find_unique(Iterator begin, Iterator end, const V& v,
+                                       const Cmp& cmp) {
+  if constexpr (kUseThreeWayStringSearch<Iterator, V, Cmp>) {
+    auto [it, found] = three_way_string_search(begin, end, v);
+    return found ? it : end;
+  } else {
+    auto it = ordered_lower_bound(begin, end, v, cmp);
+    if (it == end || cmp(v, *it)) return end;
+    return it;
+  }
+}
+
+enum class RangeOrder { kStrictlySorted, kSortedWithDups, kUnsorted };
+
+template <bool check_unique, typename Iterator, typename Cmp>
+RangeOrder check_range_order(Iterator first, Iterator last, const Cmp& cmp) {
+  if (first == last) return RangeOrder::kStrictlySorted;
+  auto prev = first;
+  auto it = std::next(first);
+  if constexpr (check_unique) {
+    for (; it != last; prev = it, ++it) {
+      if (!cmp(*prev, *it)) {
+        if (cmp(*it, *prev)) return RangeOrder::kUnsorted;
+        for (prev = it, ++it; it != last; prev = it, ++it) {
+          if (cmp(*it, *prev)) return RangeOrder::kUnsorted;
+        }
+        return RangeOrder::kSortedWithDups;
+      }
+    }
+    return RangeOrder::kStrictlySorted;
+  } else {
+    for (; it != last; prev = it, ++it) {
+      if (cmp(*it, *prev)) return RangeOrder::kUnsorted;
+    }
+    return RangeOrder::kSortedWithDups;
+  }
+}
+
+// Equivalent values under standard `<` / `>` for fundamental integral types are
+// observationally indistinguishable (programs may not overload operator< or
+// specialize std::less/std::greater for fundamental integral types), so
+// unstable std::sort yields the exact same result as std::stable_sort without
+// temporary buffers or quadratic insertion-sort cutoffs. Floating-point is
+// excluded due to -0.0 vs +0.0; enums and pointers are excluded because
+// program-defined operator< or std::less<T> specializations may treat distinct
+// values as equivalent.
+template <typename T>
+inline constexpr bool kHasUniqueBitRepresentation = std::is_integral_v<T>;
+
+template <typename T, typename Cmp>
+struct IsStandardOrderOnBitIdentical : std::false_type {};
+
+template <typename T>
+struct IsStandardOrderOnBitIdentical<T, std::less<T>>
+    : std::bool_constant<kHasUniqueBitRepresentation<T>> {};
+template <typename T>
+struct IsStandardOrderOnBitIdentical<T, std::less<void>>
+    : std::bool_constant<kHasUniqueBitRepresentation<T>> {};
+template <typename T>
+struct IsStandardOrderOnBitIdentical<T, std::greater<T>>
+    : std::bool_constant<kHasUniqueBitRepresentation<T>> {};
+template <typename T>
+struct IsStandardOrderOnBitIdentical<T, std::greater<void>>
+    : std::bool_constant<kHasUniqueBitRepresentation<T>> {};
+
+template <typename Iterator, typename Cmp>
+void stable_insertion_sort(Iterator first, Iterator last, const Cmp& cmp) {
+  if (first == last) return;
+  for (auto it = std::next(first); it != last; ++it) {
+    auto prev = std::prev(it);
+    if (cmp(*it, *prev)) {
+      typename std::iterator_traits<Iterator>::value_type val = std::move(*it);
+      auto hole = it;
+      do {
+        *hole = std::move(*prev);
+        hole = prev;
+        if (hole == first) break;
+        --prev;
+      } while (cmp(val, *prev));
+      *hole = std::move(val);
+    }
+  }
+}
+
+template <typename Iterator, typename Cmp>
+void sort_preserving_order(Iterator first, Iterator last, const Cmp& cmp) {
+  using value_type = typename std::iterator_traits<Iterator>::value_type;
+  const auto len = last - first;
+  if constexpr (IsStandardOrderOnBitIdentical<value_type, Cmp>::value) {
+    if (len <= 24) {
+      stable_insertion_sort(first, last, cmp);
+      return;
+    }
+    if constexpr (IsStdLess<Cmp>::value && std::is_integral_v<value_type>) {
+      // Delegate to libc++ std::stable_sort in the range where it uses O(N)
+      // radix sort (1024..32768 for 64-bit, 1024..65536 for 16/32-bit,
+      // 256..65536 for 8-bit).
+      constexpr std::ptrdiff_t kRadixMin = sizeof(value_type) == 1 ? 256 : 1024;
+      constexpr std::ptrdiff_t kRadixMax =
+          sizeof(value_type) >= 8 ? 32768 : 65536;
+      if (len >= kRadixMin && len <= kRadixMax) {
+        std::stable_sort(first, last, cmp);
+        return;
+      }
+    }
+    std::sort(first, last, cmp);
+  } else {
+    if constexpr (!std::is_trivially_copy_assignable_v<value_type>) {
+      if (len <= 8) {
+        stable_insertion_sort(first, last, cmp);
+        return;
+      }
+    }
+    std::stable_sort(first, last, cmp);
+  }
+}
+
+template <typename T, typename U,
+          bool = HasFirstMember<T>::value && HasFirstMember<U>::value>
+struct SamePairKeyType : std::false_type {};
+template <typename T, typename U>
+struct SamePairKeyType<T, U, true>
+    : std::is_same<
+          std::remove_cvref_t<decltype(std::declval<const T&>().first)>,
+          std::remove_cvref_t<decltype(std::declval<const U&>().first)>> {};
+
 // Implementation of insert() variants. Note: since these methods are heavily
 // templated, we keep their names different to avoid any ambiguity.
 
 template <typename Rep, typename V, typename Cmp>
 typename Rep::iterator multi_insert(Rep* rep, V&& v, Cmp cmp) {
-  return container_emplace(rep,
-                           std::upper_bound(rep->begin(), rep->end(), v, cmp),
-                           std::forward<V>(v));
+  return container_emplace(
+      rep, ordered_upper_bound(rep->begin(), rep->end(), v, cmp),
+      std::forward<V>(v));
 }
 
 template <OnKeyCollision policy = OnKeyCollision::kKeepOldValue, typename Rep,
           typename V, typename Cmp>
 std::pair<typename Rep::iterator, bool> insert(Rep* rep, V&& v, Cmp cmp) {
-  auto it = std::lower_bound(rep->begin(), rep->end(), v, cmp);
+  auto it = ordered_lower_bound(rep->begin(), rep->end(), v, cmp);
   if ((it == rep->end()) || (cmp(v, *it))) {
     return {container_emplace(rep, it, std::forward<V>(v)), true};
   } else {
@@ -353,10 +718,10 @@ typename Rep::iterator multi_insert_hint(Rep* rep,
                                          V&& v, Cmp cmp) {
   if (hint != rep->end() && cmp(*hint, v)) {
     // Hint points below an actual location of `v`. Insert at lower bound.
-    hint = std::lower_bound(rep->begin(), rep->end(), v, cmp);
+    hint = ordered_lower_bound(rep->begin(), rep->end(), v, cmp);
   } else if (hint != rep->begin() && cmp(v, *(hint - 1))) {
     // Hint points above an actual location of `v`. Insert at upper bound.
-    hint = std::upper_bound(rep->begin(), rep->end(), v, cmp);
+    hint = ordered_upper_bound(rep->begin(), rep->end(), v, cmp);
   }
   // Either hint is already perfect, or we have just adjusted it as needed.
   return container_emplace(rep, hint, std::forward<V>(v));
@@ -390,23 +755,40 @@ template <typename init_type, typename Rep, typename InputIterator,
           typename Cmp>
 void multi_insert_range(Rep* rep, InputIterator first, InputIterator last,
                         Cmp cmp) {
-  // We use stable_sort to guarantee that the relative order of multiple equal
-  // inserted values is preserved.
+  if (first == last) return;
+  // We preserve the relative order of multiple equal inserted values.
   if constexpr (std::is_copy_assignable_v<typename Rep::value_type>) {
     const auto original_size = rep->size();
     rep->insert(rep->end(), first, last);
-    std::stable_sort(rep->begin() + original_size, rep->end(), cmp);
-    std::inplace_merge(rep->begin(), rep->begin() + original_size, rep->end(),
-                       cmp);
+    const auto mid = rep->begin() + original_size;
+    if (rep->end() - mid > 1 &&
+        check_range_order<false>(mid, rep->end(), cmp) ==
+            RangeOrder::kUnsorted) {
+      sort_preserving_order(mid, rep->end(), cmp);
+    }
+    if (original_size > 0 && mid != rep->end() && cmp(*mid, *(mid - 1))) {
+      std::inplace_merge(rep->begin(), mid, rep->end(), cmp);
+    }
   } else {
     auto old = std::exchange(*rep, {});
     std::vector<init_type> tmp(first, last);
-    std::stable_sort(tmp.begin(), tmp.end(), cmp);
-    std::merge(std::make_move_iterator(old.begin()),
-               std::make_move_iterator(old.end()),
-               std::make_move_iterator(tmp.begin()),
-               std::make_move_iterator(tmp.end()), std::back_inserter(*rep),
-               cmp);
+    if (tmp.size() > 1 &&
+        check_range_order<false>(tmp.begin(), tmp.end(), cmp) ==
+            RangeOrder::kUnsorted) {
+      sort_preserving_order(tmp.begin(), tmp.end(), cmp);
+    }
+    if constexpr (kHasReserve<Rep>) {
+      rep->reserve(old.size() + tmp.size());
+    }
+    if (old.empty()) {
+      std::move(tmp.begin(), tmp.end(), std::back_inserter(*rep));
+    } else {
+      std::merge(std::make_move_iterator(old.begin()),
+                 std::make_move_iterator(old.end()),
+                 std::make_move_iterator(tmp.begin()),
+                 std::make_move_iterator(tmp.end()), std::back_inserter(*rep),
+                 cmp);
+    }
   }
 }
 
@@ -422,13 +804,54 @@ void remove_duplicates(Rep* rep, Cmp cmp) {
   rep->erase(std::unique(rep->begin(), rep->end(), eq), rep->end());
 }
 
+// Constructor helpers: sorts and optionally deduplicates the given container.
+template <bool allow_duplicates, typename Rep, typename Cmp>
+void prepare_container(Rep* rep, Cmp cmp) {
+  if (rep->size() <= 1) return;
+  const RangeOrder order =
+      check_range_order<!allow_duplicates>(rep->begin(), rep->end(), cmp);
+  if (order == RangeOrder::kStrictlySorted) return;
+  if (order == RangeOrder::kUnsorted) {
+    sort_preserving_order(rep->begin(), rep->end(), cmp);
+  }
+  if constexpr (!allow_duplicates) {
+    remove_duplicates(rep, cmp);
+  }
+}
+
 template <typename Rep, typename InputIterator, typename Cmp>
 void insert_range(Rep* rep, InputIterator first, InputIterator last, Cmp cmp) {
   if (first == last) return;
-  // First insert the whole range allowing duplicates if any.
-  multi_insert_range<typename Rep::value_type>(rep, first, last, cmp);
-  // Then remove any duplicates.
-  remove_duplicates(rep, cmp);
+  if constexpr (std::is_copy_assignable_v<typename Rep::value_type>) {
+    const auto original_size = rep->size();
+    rep->insert(rep->end(), first, last);
+    if (original_size == 0) {
+      prepare_container</*allow_duplicates=*/false>(rep, cmp);
+      return;
+    }
+    const auto mid = rep->begin() + original_size;
+    if (mid == rep->end()) return;
+    const RangeOrder tail_order = check_range_order<true>(mid, rep->end(), cmp);
+    if (tail_order == RangeOrder::kUnsorted) {
+      sort_preserving_order(mid, rep->end(), cmp);
+    }
+    if (!cmp(*mid, *(mid - 1))) {
+      if (tail_order == RangeOrder::kStrictlySorted && cmp(*(mid - 1), *mid)) {
+        return;
+      }
+      using value_type = typename Rep::value_type;
+      auto eq = [cmp](const value_type& left, const value_type& right) {
+        return !cmp(left, right);
+      };
+      rep->erase(std::unique(mid - 1, rep->end(), eq), rep->end());
+      return;
+    }
+    std::inplace_merge(rep->begin(), mid, rep->end(), cmp);
+    remove_duplicates(rep, cmp);
+  } else {
+    multi_insert_range<typename Rep::value_type>(rep, first, last, cmp);
+    remove_duplicates(rep, cmp);
+  }
 }
 
 template <typename init_type, typename Rep, typename InputIterator,
@@ -436,15 +859,73 @@ template <typename init_type, typename Rep, typename InputIterator,
 void insert_range_non_assignable(Rep* rep, InputIterator first,
                                  InputIterator last, Cmp cmp) {
   if (first == last) return;
-  // Same as `insert_range`: stable_sort, merge and deduplication. The
+  bool known_unsorted = false;
+  if (rep->empty()) {
+    using iter_traits = std::iterator_traits<InputIterator>;
+    using iter_ref = typename iter_traits::reference;
+    using iter_val = std::remove_cvref_t<iter_ref>;
+    if constexpr (std::is_base_of_v<std::forward_iterator_tag,
+                                    typename iter_traits::iterator_category> &&
+                  std::is_reference_v<iter_ref> &&
+                  SamePairKeyType<iter_val, typename Rep::value_type>::value &&
+                  std::is_constructible_v<typename Rep::value_type, iter_ref> &&
+                  std::is_invocable_r_v<bool, const Cmp&, const iter_val&,
+                                        const iter_val&> &&
+                  std::is_invocable_r_v<bool, const Cmp&,
+                                        const typename Rep::value_type&,
+                                        const iter_val&>) {
+      const RangeOrder order = check_range_order<true>(first, last, cmp);
+      if (order != RangeOrder::kUnsorted) {
+        if constexpr (kHasReserve<Rep> &&
+                      std::is_base_of_v<
+                          std::random_access_iterator_tag,
+                          typename iter_traits::iterator_category>) {
+          rep->reserve(static_cast<typename Rep::size_type>(last - first));
+        }
+        if (order == RangeOrder::kStrictlySorted) {
+          for (; first != last; ++first) {
+            rep->emplace_back(*first);
+          }
+        } else {
+          rep->emplace_back(*first);
+          for (++first; first != last; ++first) {
+            if (cmp(rep->back(), *first)) {
+              rep->emplace_back(*first);
+            }
+          }
+        }
+        return;
+      }
+      known_unsorted = true;
+    }
+  }
+  // Same as `insert_range`: stable sort, merge and deduplication. The
   // difference:
   //  - sorting uses intermediate buffer (`insert_range` does it in place);
   //  - merge and dedup is done in one pass (`insert_range` does it in two).
   auto old = std::exchange(*rep, {});
   std::vector<init_type> tmp(first, last);
-  if (tmp.size() > 1) std::stable_sort(tmp.begin(), tmp.end(), cmp);
+  if (tmp.size() > 1 && (known_unsorted || check_range_order<false>(
+                                               tmp.begin(), tmp.end(), cmp) ==
+                                               RangeOrder::kUnsorted)) {
+    sort_preserving_order(tmp.begin(), tmp.end(), cmp);
+  }
   if constexpr (kHasReserve<Rep>) {
     rep->reserve(old.size() + tmp.size());
+  }
+
+  if (old.empty()) {
+    auto it = tmp.begin();
+    const auto end = tmp.end();
+    if (it != end) {
+      rep->emplace_back(std::move(*it));
+      for (++it; it != end; ++it) {
+        if (cmp(rep->back(), *it)) {
+          rep->emplace_back(std::move(*it));
+        }
+      }
+    }
+    return;
   }
 
   auto first1 = old.begin(), last1 = old.end();
@@ -476,22 +957,42 @@ void insert_range_non_assignable(Rep* rep, InputIterator first,
   }
 }
 
-// Constructor helpers: sorts and optionally deduplicates the given container.
-template <bool allow_duplicates, typename Rep, typename Cmp>
-void prepare_container(Rep* rep, Cmp cmp) {
-  // We use stable_sort to guarantee that the relative order of multiple equal
-  // values in the container is preserved.
-  std::stable_sort(rep->begin(), rep->end(), cmp);
-  if constexpr (!allow_duplicates) {
-    remove_duplicates(rep, cmp);
-  }
-}
 template <typename init_type, bool allow_duplicates, typename Rep, typename Cmp>
 void prepare_container_non_assignable(Rep* rep, Cmp cmp) {
+  if (rep->size() <= 1) return;
+  const RangeOrder order =
+      check_range_order<!allow_duplicates>(rep->begin(), rep->end(), cmp);
+  if (order == RangeOrder::kStrictlySorted) return;
+  if constexpr (allow_duplicates) {
+    if (order == RangeOrder::kSortedWithDups) return;
+  } else if (order == RangeOrder::kSortedWithDups) {
+    auto write = rep->begin();
+    const auto last = rep->end();
+    auto read = std::next(write);
+    while (read != last && cmp(*write, *read)) {
+      write = read;
+      ++read;
+    }
+    if (read != last) {
+      auto out = read;
+      while (++read != last) {
+        if (cmp(*write, *read)) {
+          reconstruct_element(rep, out, std::move(*read));
+          write = out;
+          ++out;
+        }
+      }
+      erase_non_assignable(rep, out, std::distance(out, last));
+    }
+    return;
+  }
   std::vector<init_type> tmp(std::make_move_iterator(rep->begin()),
                              std::make_move_iterator(rep->end()));
   rep->clear();
-  prepare_container<allow_duplicates>(&tmp, cmp);
+  sort_preserving_order(tmp.begin(), tmp.end(), cmp);
+  if constexpr (!allow_duplicates) {
+    remove_duplicates(&tmp, cmp);
+  }
   std::move(tmp.begin(), tmp.end(), std::back_inserter(*rep));
 }
 
@@ -529,9 +1030,8 @@ typename Rep::size_type erase(Rep* rep,
 template <typename Iterator, typename V, typename Cmp>
 constexpr Iterator ordered_find(Iterator begin, Iterator end, const V& v,
                                 Cmp cmp) {
-  auto it = std::lower_bound(begin, end, v, cmp);
-  if (it == end) return it;
-  if (cmp(v, *it)) return end;
+  auto it = ordered_lower_bound(begin, end, v, cmp);
+  if (it == end || cmp(v, *it)) return end;
   return it;
 }
 
@@ -708,6 +1208,8 @@ constexpr std::array<std::pair<const K, V>, N> MakeKeysConst(
     std::array<std::pair<K, V>, N> a) {
   return MakeKeysConstInternal(std::move(a), std::make_index_sequence<N>{});
 }
+
+#undef GTL_INTERNAL_FLAT_HAS_UNPREDICTABLE
 
 }  // namespace internal_flat
 }  // namespace gtl
