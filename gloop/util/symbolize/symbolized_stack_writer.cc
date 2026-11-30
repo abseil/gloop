@@ -42,7 +42,7 @@ namespace util {
 class SymbolizedStackWriterImpl : public ThreadStackWriter {
  public:
   explicit SymbolizedStackWriterImpl(
-      const SymbolMap& symbol_map, std::string* output,
+      const SymbolMap* symbol_map, std::string* output,
       std::optional<absl::AnyInvocable<void(absl::string_view)>>&&
           per_thread_cb)
       : symbol_map_(symbol_map),
@@ -91,7 +91,7 @@ class SymbolizedStackWriterImpl : public ThreadStackWriter {
     bool symbolize_addresses = symbolize_stack_ && options.symbolize;
     if (symbolize_addresses && !checked_stripped_) {
       checked_stripped_ = true;
-      if (symbol_map_.binary_is_stripped()) {
+      if (GetSymbolMap().binary_is_stripped()) {
         output_->append("Stripped binary. No symbols available.\n");
       }
     }
@@ -117,7 +117,7 @@ class SymbolizedStackWriterImpl : public ThreadStackWriter {
             std::from_chars(cur + 2, end, pos, 16);
         if (result.ec == std::errc()) {  // Conversion is done successfully.
           const std::string name =
-              symbol_map_.GetDemangledSymbolAtPosition(pos);
+              GetSymbolMap().GetDemangledSymbolAtPosition(pos);
           absl::StrAppendFormat(output_, "  0x%08x: %s\n",
                                 redact_addresses_ ? RelocateAddress(pos) : pos,
                                 name.empty() ? absl::string_view("(unknown)")
@@ -227,7 +227,14 @@ class SymbolizedStackWriterImpl : public ThreadStackWriter {
     }
   }
 
-  const SymbolMap& symbol_map_;
+  const SymbolMap& GetSymbolMap() {
+    if (symbol_map_ == nullptr) {
+      symbol_map_ = &SymbolMap::GetCached();
+    }
+    return *symbol_map_;
+  }
+
+  const SymbolMap* symbol_map_;
   bool symbolize_stack_;
   bool symbolize_creator_thread_;
   bool redact_addresses_;
@@ -241,23 +248,23 @@ class SymbolizedStackWriterImpl : public ThreadStackWriter {
 
 SymbolizedStackWriter::SymbolizedStackWriter(std::string* output)
     : impl_(std::make_unique<SymbolizedStackWriterImpl>(
-          SymbolMap::GetCached(), output, std::nullopt)) {}
+          /*symbol_map=*/nullptr, output, std::nullopt)) {}
 
 SymbolizedStackWriter::SymbolizedStackWriter(const SymbolMap& symbol_map,
                                              std::string* output)
-    : impl_(std::make_unique<SymbolizedStackWriterImpl>(symbol_map, output,
+    : impl_(std::make_unique<SymbolizedStackWriterImpl>(&symbol_map, output,
                                                         std::nullopt)) {}
 
 SymbolizedStackWriter::SymbolizedStackWriter(
     absl::AnyInvocable<void(absl::string_view)>&& per_thread_cb)
     : impl_(std::make_unique<SymbolizedStackWriterImpl>(
-          SymbolMap::GetCached(), &thread_output_, std::move(per_thread_cb))) {}
+          /*symbol_map=*/nullptr, &thread_output_, std::move(per_thread_cb))) {}
 
 SymbolizedStackWriter::SymbolizedStackWriter(
     const SymbolMap& symbol_map,
     absl::AnyInvocable<void(absl::string_view)>&& per_thread_cb)
     : impl_(std::make_unique<SymbolizedStackWriterImpl>(
-          symbol_map, &thread_output_, std::move(per_thread_cb))) {}
+          &symbol_map, &thread_output_, std::move(per_thread_cb))) {}
 
 SymbolizedStackWriter::~SymbolizedStackWriter() = default;
 
