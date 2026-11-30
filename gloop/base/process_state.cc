@@ -529,6 +529,44 @@ static uintptr_t StackPointerFromUcontext(const void* uc) {
 }
 #endif  // PORTABLE_BASE
 
+enum class SiField { kNone, kAddr, kPid };
+
+// Returns which siginfo_t field (si_addr or si_pid) is active for
+// `(signo, si)`. See `siginfo_layout()` in Linux `kernel/signal.c`,
+// `sigaction(2)`, and Darwin `<sys/signal.h>`.
+static SiField ClassifyActiveSiField(int signo, const siginfo_t& si) {
+  const bool is_fault = signo == SIGSEGV || signo == SIGILL ||
+                        signo == SIGTRAP || signo == SIGFPE || signo == SIGBUS;
+#ifdef __linux__
+  if (si.si_code <= 0) {
+    // SI_TIMER uses _timer and SI_SIGIO uses _sigpoll; other <= 0 codes use
+    // _kill/_rt (si_pid).
+    if (si.si_code == SI_TIMER || si.si_code == SI_SIGIO) {
+      return SiField::kNone;
+    }
+    return SiField::kPid;
+  }
+  // SI_KERNEL leaves _sifields zeroed; ptrace events (> SI_KERNEL) do not set
+  // si_addr.
+  if (si.si_code >= SI_KERNEL) {
+    return SiField::kNone;
+  }
+  if (is_fault) {
+    return SiField::kAddr;
+  }
+  // Among 0 < si_code < SI_KERNEL non-fault signals, only SIGCHLD has si_pid
+  // (SIGPOLL uses _sigpoll, SIGSYS uses _sigsys).
+  if (signo == SIGCHLD) {
+    return SiField::kPid;
+  }
+  return SiField::kNone;
+#else
+  // TODO: Check si_code on non-Linux platforms (e.g. SI_USER on
+  // Darwin) instead of assuming fault signals always populate si_addr.
+  return is_fault ? SiField::kAddr : SiField::kPid;
+#endif
+}
+
 // Formats details of `si` into `signal_desc` for fault signals, or the
 // sender's si_code and PID into `signal_sender` for other signals (except
 // SIGPOLL, which leaves both buffers untouched).
@@ -543,13 +581,30 @@ static void FormatSignalDescription(int signo, const void* uc,
   }
 #endif
 
-  if (signo == SIGSEGV && si.si_addr == nullptr && si.si_code != SEGV_MAPERR) {
+  const SiField field = ClassifyActiveSiField(signo, si);
+
+  if (field == SiField::kPid) {
+    absl::SNPrintF(signal_sender, signal_sender_size,
+                   ", si_code=%d, from PID %d", si.si_code, si.si_pid);
+    return;
+  }
+
+  if (signo == SIGSEGV && (field == SiField::kNone || si.si_addr == nullptr) &&
+      si.si_code != SEGV_MAPERR) {
     // This very likely means that we've hit a general protection fault,
     // and not a page fault. See b/27134779 for details.
     absl::SNPrintF(signal_desc, signal_desc_size, ", si_code=%d, see <link>",
                    si.si_code);
     return;
   }
+
+  if (field == SiField::kNone) {
+    absl::SNPrintF(signal_desc, signal_desc_size, ", si_code=%d", si.si_code);
+    return;
+  }
+
+  ABSL_RAW_CHECK(field == SiField::kAddr,
+                 "All below code assumes si_addr is active");
 
 #if defined(SEGV_PKUERR)
   if (signo == SIGSEGV && si.si_code == SEGV_PKUERR) {
@@ -577,7 +632,7 @@ static void FormatSignalDescription(int signo, const void* uc,
 
 #if defined(__aarch64__)
   if (signo == SIGTRAP && si.si_code == TRAP_BRKPT && si.si_addr != nullptr) {
-    const char* pc = (const char*)si.si_addr;
+    const char* pc = static_cast<const char*>(si.si_addr);
     if (base::AddressIsReadable(pc) &&
         base::AddressIsReadable(pc + sizeof(uint32_t) - 1)) {
       uint32_t insn;
@@ -595,17 +650,8 @@ static void FormatSignalDescription(int signo, const void* uc,
   }
 #endif
 
-  if (signo == SIGSEGV || signo == SIGILL || signo == SIGTRAP ||
-      signo == SIGFPE || signo == SIGBUS) {
-    absl::SNPrintF(signal_desc, signal_desc_size,
-                   " (@%p), si_code=%d, see <link>", si.si_addr, si.si_code);
-    return;
-  }
-
-  // SIGILL, SIGFPE, SIGSEGV, SIGBUS, SIGTRAP don't have si_pid.
-  // See /usr/include/bits/siginfo.h.
-  absl::SNPrintF(signal_sender, signal_sender_size, ", si_code=%d, from PID %d",
-                 si.si_code, si.si_pid);
+  absl::SNPrintF(signal_desc, signal_desc_size,
+                 " (@%p), si_code=%d, see <link>", si.si_addr, si.si_code);
 }
 
 static void FormatSignalMessage(char* buf, int bufsize, int signo,

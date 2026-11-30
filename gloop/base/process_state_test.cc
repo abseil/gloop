@@ -715,6 +715,8 @@ TEST(StackTraceDeathTest, HandleSigtrapWithNonBrkptSiCodeDoesNotFault) {
 TEST(StackTraceDeathTest, RaiseSigtrapDoesNotFault) {
 #ifdef ABSL_HAVE_HWADDRESS_SANITIZER
   GTEST_SKIP() << "HWASan exclusively handles SIGTRAP.";
+#elif defined(__linux__)
+  EXPECT_DEATH(raise(SIGTRAP), "\\*\\*\\* SIGTRAP received by PID .*from PID ");
 #else
   EXPECT_DEATH(raise(SIGTRAP), "\\*\\*\\* SIGTRAP .*received by PID ");
 #endif
