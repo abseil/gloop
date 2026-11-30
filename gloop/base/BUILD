@@ -485,9 +485,6 @@ cc_test(
     linkstatic = 1,
     # Can't use lsan, therefore bypass lsan malloc (see <link>).
     malloc = "//gloop:malloc",
-    tags = [
-        "notsan",  # TODO: Investigate.
-    ],
     deps = [
         ":linux_syscall_support",
         ":linux_syscall_support_unittest_helper",

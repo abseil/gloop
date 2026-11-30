@@ -682,11 +682,24 @@ TEST(LinuxSyscallSupport, Clone) {
   EXPECT_EQ(0, lss_munmap(mapped_memory, kSize, &errno));
 }
 
+// Terminates a child process created by lss_fork().
+//
+// Don't use lss__exit() for this: it is the raw exit(2) system call, which
+// terminates only the calling thread, and any other thread keeps the child
+// alive, so the parent's waitpid() never returns. Under TSan, the child of a
+// single-threaded parent does have another thread: lss_fork() calls TSan's
+// fork hooks (TSan builds define LINUX_SYSCALL_ENABLE_HOOKS), and those start
+// TSan's background thread in the child.
+[[noreturn]] static void ExitForkedChild(int status) {
+  int local_errno;
+  for (;;) lss_exit_group(status, &local_errno);
+}
+
 static void run_callback_with_fork(int (*callback)(void*), void* arg) {
   pid_t child = lss_fork(&errno);
   CHECK_NE(-1, child);
   if (child == 0) {
-    lss__exit((*callback)(arg), &errno);
+    ExitForkedChild((*callback)(arg));
   }
 
   int rc, status;
@@ -700,11 +713,6 @@ static void run_callback_with_fork(int (*callback)(void*), void* arg) {
 }
 
 TEST(LinuxSyscallSupport, Fork) {
-#if defined(THREAD_SANITIZER)
-  LOG(WARNING) << "Fork test disabled on tsan";
-  return;
-#endif
-
   run_callback_with_fork(no_sse_callback, &no_sse_callback_arg);
 #ifdef __SSE2__
   run_callback_with_fork(sse_callback, nullptr);
@@ -961,7 +969,7 @@ TEST(LinuxSyscallSupport, poll) {
     status = TEMP_FAILURE_RETRY(
         lss_write(pipefd[1], &test_data, sizeof(test_data), &errno));
     CHECK_EQ(sizeof(test_data), status);
-    lss__exit(0, &errno);
+    ExitForkedChild(0);
   }
 
   EXPECT_EQ(0, lss_close(pipefd[0], &errno));
@@ -1258,7 +1266,7 @@ static int ForkExecWait(int fd, const char* pathname, const char* const argv[],
   }
 
   lss_execveat(fd, pathname, argv, envp, flags, &local_errno);
-  for (;;) lss__exit(42, &local_errno);
+  ExitForkedChild(42);
 }
 
 TEST(LinuxSyscallSupport, execveat) {
