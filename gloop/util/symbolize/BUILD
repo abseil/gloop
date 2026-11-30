@@ -249,6 +249,20 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "symbolized_stack_writer_no_symbol_map_test",
+    size = "small",
+    srcs = ["symbolized_stack_writer_no_symbol_map_test.cc"],
+    deps = [
+        ":symbolize",
+        "//gloop:gloop_test_main",
+        "//gloop/thread",
+        "@abseil-cpp//absl/strings:string_view",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
 [cc_test(
     name = "symbolized_stacktrace" + suffix + "_unittest",
     srcs = ["symbolized_stacktrace_unittest.cc"],
