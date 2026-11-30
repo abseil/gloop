@@ -105,6 +105,21 @@ std::string ReferenceCounted::ListOwners() const {
   return result;
 }
 
+std::string ReferenceCounted::ListOwners(
+    RefTracker::StackFormatter format_stack) const {
+  std::string result;
+  int reported = 0;
+  int total = ref_.load(std::memory_order_relaxed);
+  if (tracked_ != nullptr) {
+    result = tracked_->owners.ListOwners(&reported, format_stack);
+  }
+  if (total != reported) {
+    absl::StrAppendFormat(&result, "held %d times by untracked owners",
+                          total - reported);
+  }
+  return result;
+}
+
 bool ReferenceCounted::RefIsUnique() const {
   return ref_.load(std::memory_order_acquire) == 1;
 }

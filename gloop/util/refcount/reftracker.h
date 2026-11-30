@@ -31,7 +31,9 @@
 #include <map>
 #include <string>
 
+#include "absl/functional/function_ref.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/types/span.h"
 
 namespace util {
 
@@ -53,10 +55,18 @@ class RefTracker {
   // REQUIRES: owner is being tracked.
   void Remove(const void* owner);
 
+  // Formats captured stack frames for one tracked owner and appends to `out`.
+  using StackFormatter =
+      absl::FunctionRef<void(absl::Span<void* const>, std::string*)>;
+
   // Return a (possibly multi-line) string that contains the stack
   // traces of all existing reference holders.  Stores in *count
   // the number of owners listed in the report.
   std::string ListOwners(int* count) const;
+
+  // Same as above, but calls `format_stack` for each owner's captured frames
+  // instead of symbolizing them in process.
+  std::string ListOwners(int* count, StackFormatter format_stack) const;
 
  private:
   // Stack trace of a tracked reference

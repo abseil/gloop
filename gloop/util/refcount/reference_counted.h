@@ -152,6 +152,10 @@ class ReferenceCounted {
   // information if references are not being tracked.
   std::string ListOwners() const;
 
+  // Same as above, but formats each tracked owner's stack frames using
+  // `format_stack` instead of symbolizing them in process.
+  std::string ListOwners(RefTracker::StackFormatter format_stack) const;
+
   // Return true if we are the exclusive owner of the object, i.e. if
   // the reference count is 1.  If this returns false, the reference
   // count might still become 1 at any time if other owners unref in

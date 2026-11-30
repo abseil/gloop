@@ -23,8 +23,10 @@
 #include <string>
 
 #include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "benchmark/benchmark.h"
 #include "gloop/util/refcount/test_common.h"
 #include "gtest/gtest.h"
@@ -173,6 +175,29 @@ TEST_F(RefTest, ListOwnersWithTracking) {
 
   ref->UnrefFor(&initial_owner);
   ref->UnrefFor(this);
+}
+
+TEST_F(RefTest, ListOwnersWithCustomStackFormatter) {
+  char initial_owner;
+  MyRef* ref = new MyRef(util::TRACKED, &initial_owner);
+  ref->Ref();
+
+  int formatted_owners = 0;
+  const std::string output =
+      ref->ListOwners([&](absl::Span<void* const> stack, std::string* out) {
+        ++formatted_owners;
+        EXPECT_FALSE(stack.empty());
+        absl::StrAppend(out, "custom_frames=", stack.size(), "\n");
+      });
+
+  EXPECT_EQ(formatted_owners, 1);
+  EXPECT_EQ("OK",
+            Contains(absl::StrFormat("== owner %p", &initial_owner), output));
+  EXPECT_EQ("OK", Contains("custom_frames=", output));
+  EXPECT_EQ("OK", Contains("held 1 times by untracked owners", output));
+
+  ref->Unref();
+  ref->UnrefFor(&initial_owner);
 }
 
 TEST_F(RefTest, RefIsUnique) {
