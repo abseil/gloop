@@ -33,6 +33,7 @@
 #include "absl/container/fixed_array.h"
 #include "absl/log/check.h"
 #include "absl/types/span.h"
+#include "gloop/util/gtl/c_memcpy.h"
 
 KendallsTau::KendallsTau(const uint64_t num_concordant_pairs,
                          const uint64_t num_discordant_pairs,
@@ -179,7 +180,7 @@ class JointlySorted {
         return;
       case KendallsTau::InputOrdering::kSortedByXThenY:
         x_ = x;
-        memcpy(y_storage_.data(), y.data(), n * sizeof(double));
+        gtl::c_memcpy(y_storage_, y, n * sizeof(double));
         return;
     }
   }
@@ -264,7 +265,7 @@ uint64_t MergeSortCountingDiscordantPairs(absl::Span<double> y) {
   // If we stopped at at a "ping" step, copy back the temporary buffer to the
   // source.
   if (y.data() != y_span.data()) {
-    memcpy(y.data(), y_span.data(), n * sizeof(double));
+    gtl::c_memcpy(y, y_span, n * sizeof(double));
   }
   return num_discordant_pairs;
 }
