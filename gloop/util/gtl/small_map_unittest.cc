@@ -1306,5 +1306,83 @@ TEST(SmallMap, CompatibleWithMapView) {
   EXPECT_THAT(view, UnorderedElementsAre(Pair(1, 10), Pair(2, 20)));
 }
 
+TEST(SmallMap, CopyMoveAndSwapDoNotReinvokeMapInit) {
+  struct CountingMapInit {
+    int* calls = nullptr;
+    void operator()(
+        ManualConstructor<absl::flat_hash_map<int, int>>* map) const {
+      if (calls != nullptr) ++(*calls);
+      map->Init(64);
+    }
+  };
+  using CountingSmallMap =
+      small_map<absl::flat_hash_map<int, int>, 4,
+                absl::flat_hash_map<int, int>::key_equal, CountingMapInit>;
+
+  int init_calls = 0;
+  CountingSmallMap full(CountingMapInit{&init_calls});
+  for (int i = 0; i < 5; ++i) {
+    full[i] = i * 10;
+  }
+  ASSERT_TRUE(full.using_full_map());
+  EXPECT_EQ(init_calls, 1);
+
+  // Copy construction and copy assignment should copy the underlying map
+  // directly without invoking MapInit.
+  CountingSmallMap copied(full);
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_EQ(copied, full);
+  EXPECT_TRUE(copied.using_full_map());
+
+  CountingSmallMap copy_assigned(CountingMapInit{&init_calls});
+  copy_assigned = full;
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_EQ(copy_assigned, full);
+  EXPECT_TRUE(copy_assigned.using_full_map());
+
+  // Move construction and move assignment should move the underlying map
+  // directly without invoking MapInit.
+  CountingSmallMap moved(std::move(copied));
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_EQ(moved, full);
+  EXPECT_TRUE(moved.using_full_map());
+
+  CountingSmallMap move_assigned(CountingMapInit{&init_calls});
+  move_assigned = std::move(moved);
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_EQ(move_assigned, full);
+  EXPECT_TRUE(move_assigned.using_full_map());
+
+  // Swapping full-with-inlined, inlined-with-full, and full-with-full (via
+  // both member swap and std::swap) should not invoke MapInit.
+  CountingSmallMap inlined(CountingMapInit{&init_calls});
+  inlined[99] = 990;
+  ASSERT_FALSE(inlined.using_full_map());
+
+  move_assigned.swap(inlined);
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_FALSE(move_assigned.using_full_map());
+  EXPECT_TRUE(inlined.using_full_map());
+  EXPECT_EQ(inlined, full);
+  EXPECT_THAT(move_assigned, UnorderedElementsAre(Pair(99, 990)));
+
+  inlined.swap(move_assigned);
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_TRUE(move_assigned.using_full_map());
+  EXPECT_FALSE(inlined.using_full_map());
+  EXPECT_EQ(move_assigned, full);
+
+  std::swap(move_assigned, inlined);
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_FALSE(move_assigned.using_full_map());
+  EXPECT_TRUE(inlined.using_full_map());
+  EXPECT_EQ(inlined, full);
+
+  inlined.swap(copy_assigned);
+  EXPECT_EQ(init_calls, 1);
+  EXPECT_EQ(inlined, full);
+  EXPECT_EQ(copy_assigned, full);
+}
+
 }  // anonymous namespace
 }  // namespace gtl
