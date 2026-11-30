@@ -271,22 +271,6 @@ void TraceContext::SwapRefs(TraceContext* lhs, TraceContext* rhs) {
   }
 }
 
-void TraceContext::SetTraceLevel(TraceLevel level) {
-  uint32_t add = 0;
-  uint32_t remove = 0;
-  if (level >= kTransientTracing) {
-    add |= kTraceMaskTransientTracingOn;
-  } else {
-    remove |= kTraceMaskTransientTracingOn;
-  }
-  if (level == kPersistentTracing) {
-    add |= kTraceMaskRPCTracingOn;
-  } else {
-    remove |= kTraceMaskRPCTracingOn;
-  }
-  UpdateMask(add, remove);
-}
-
 TraceContext& TraceContext::operator=(const TraceContext& c) {
   // We never allow assign `into` the thread local, swapping thread local
   // context should only ever happen in the designated Swap and Restore APIs

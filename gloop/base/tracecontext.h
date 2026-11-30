@@ -916,7 +916,6 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // For all the private setters/getters.
   template <typename T>
   friend class perftools::tracing::TraceSpan;
-  friend class TraceContextTest_TraceLevel_Test;
   friend class base::subtle::WithLifetimeBoundContext;
 
   // Handles moving the tracer from one trace context to another, properly
@@ -943,12 +942,6 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // Returns the raw Tracer pointer with no atomic operations. Unlike the public
   // tracer() API, this will return nullptr if there is no Tracer.
   base::Tracer* get_raw_tracer() const { return tracer_; }
-
-  // Sets the trace level for this context. This must be called only by
-  // TraceSpan when creates a new TraceContext.
-  // TODO: set_mask and UpdateMask can cause TraceLevel to be
-  // stale. Remove all the public usages.
-  void SetTraceLevel(TraceLevel level);
 
   bool CheckTracerAttributesMatch(const base::Tracer& tracer);
   void UnsafeSetTracerAttributes(base::Tracer& tracer);
