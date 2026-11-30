@@ -192,11 +192,20 @@ TEST(AddressIsReadableTest, EndOfAddressSpaceIsUnreadable) {
 // Try a page that is unmapped.
 TEST(AddressIsReadableTest, UnmappedPageIsUnreadable) {
   const size_t pagesize = GetSystemPageSize();
-  // Map 3 contiguous pages.
-  char* pages =
-      static_cast<char*>(mmap(nullptr, 3 * pagesize, PROT_READ | PROT_WRITE,
-                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
-  ASSERT_NE(pages, MAP_FAILED) << base::StrError(errno);
+  // Other threads may mmap() a page while this test runs; e.g. under ASan, the
+  // first __tls_get_addr() call in each new thread mmap()s a one-page DTLS
+  // block. The kernel puts a new mapping into the highest (or, with the legacy
+  // layout, the lowest) free gap that fits, which could be the 1-page hole
+  // created below. To prevent that, leave much larger free gaps right below
+  // and above the 3 pages for such mappings to use.
+  const size_t gap_size = 256 * pagesize;
+  char* region = static_cast<char*>(
+      mmap(nullptr, gap_size + 3 * pagesize + gap_size, PROT_READ | PROT_WRITE,
+           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  ASSERT_NE(region, MAP_FAILED) << base::StrError(errno);
+  char* pages = region + gap_size;
+  ASSERT_EQ(munmap(region, gap_size), 0) << base::StrError(errno);
+  ASSERT_EQ(munmap(pages + 3 * pagesize, gap_size), 0) << base::StrError(errno);
 
   // Unmap the middle page to create a 1-page unmapped hole.
   char* middle_page = pages + pagesize;
