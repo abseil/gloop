@@ -77,6 +77,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/types/source_location.h"
+#include "absl/types/span.h"
 #include "gloop/base/address_is_readable.h"
 #include "gloop/base/config.h"
 #include "gloop/base/coredump_flags.h"
@@ -125,6 +126,15 @@ ABSL_FLAG(bool, test_indicate_sighandler_done, false,
 #define WNOHANG 0
 #endif
 
+template <typename... Args>
+static int SpanPrintF(absl::Span<char> output,
+                      const absl::FormatSpec<Args...>& format,
+                      const Args&... args) {
+  if (output.empty()) return 0;
+  // We trust absl::SNPrintF to be async-signal-safe and async-termination-safe.
+  return absl::SNPrintF(output.data(), output.size(), format, args...);
+}
+
 int32_t GetMainThreadPid() { return getpid(); }
 
 // Set the status message. It is only set in the
@@ -135,8 +145,7 @@ static void SetKillSignalStatusMessage(int signo) {
   if (signo == SIGABRT) return;
 
   char signal_exit_message[64];
-  absl::SNPrintF(signal_exit_message, sizeof(signal_exit_message),
-                 "Killed by signal %d!", signo);
+  SpanPrintF(signal_exit_message, "Killed by signal %d!", signo);
 }
 
 /***** Callbacks to run on failure *****/
@@ -281,9 +290,9 @@ void ExecuteCrashDataCallback(int signo, siginfo_t* si, void* uc, int cpu) {
 // InvokeDebugger helper routine: expand '%p', '%f' etc. tokens.
 // Returns false in case of difficulties (e.g. not enough space in the
 // buffer).
-static bool ExpandTokens(char* cmd_buffer, size_t buffer_size, const char* pid,
-                         const char* invoker) {
-  for (char* p = cmd_buffer; *p; ++p) {
+static bool ExpandTokens(absl::Span<char> cmd_buffer, absl::string_view pid,
+                         absl::string_view invoker) {
+  for (char* p = cmd_buffer.data(); *p; ++p) {
     if (*p == '%') {
       switch (p[1]) {
         case '%': {  // '%%' => '%'
@@ -292,30 +301,30 @@ static bool ExpandTokens(char* cmd_buffer, size_t buffer_size, const char* pid,
         }
         case 'w':    // '%w' => <invoker>
         case 'p': {  // '%p' => <pid>
-          const char* arg = (p[1] == 'w') ? invoker : pid;
-          size_t arg_len = strlen(arg);
+          absl::string_view arg = (p[1] == 'w') ? invoker : pid;
           size_t tail_len = strlen(p + 2);
-          if ((p - cmd_buffer) + arg_len + tail_len >= buffer_size) {
+          if ((p - cmd_buffer.data()) + arg.size() + tail_len >=
+              cmd_buffer.size()) {
             return false;
           }
-          memmove(p + arg_len, p + 2, tail_len + 1);
-          memcpy(p, arg, arg_len);
-          p += arg_len - 1;
+          memmove(p + arg.size(), p + 2, tail_len + 1);
+          memcpy(p, arg.data(), arg.size());
+          p += arg.size() - 1;
           break;
         }
         case 'f': {  // '%f' => "/proc/<pid>/exe"
           // TODO: is there any advantage to expanding
           // "/proc/<pid>/exe" into real executable name via readlink?
-          size_t pid_len = strlen(pid);
-          size_t arg_len = pid_len + 10;
+          size_t arg_len = pid.size() + 10;
           size_t tail_len = strlen(p + 2);
-          if ((p - cmd_buffer) + arg_len + tail_len >= buffer_size) {
+          if ((p - cmd_buffer.data()) + arg_len + tail_len >=
+              cmd_buffer.size()) {
             return false;
           }
           memmove(p + arg_len, p + 2, tail_len + 1);
           memcpy(p, "/proc/", 6);
-          memcpy(p + 6, pid, pid_len);
-          memcpy(p + 6 + pid_len, "/exe", 4);
+          memcpy(p + 6, pid.data(), pid.size());
+          memcpy(p + 6 + pid.size(), "/exe", 4);
           p += arg_len - 1;
           break;
         }
@@ -360,7 +369,7 @@ extern "C" void InvokeDebugger(const char* invoker_name) {
     return;
   }
   char cmd[1024] = "\0";
-  absl::SNPrintF(cmd, sizeof(cmd), "%s -p %%p -- %%f", dbg);
+  SpanPrintF(cmd, "%s -p %%p -- %%f", dbg);
   InvokeDebuggerWithCommand(invoker_name, cmd);
 }
 
@@ -383,12 +392,9 @@ void InvokeDebuggerWithCommand(const char* invoker_name,
     const char* shell = "/bin/sh";
     char expanded_debugger_command[1024];
     char pid_buf[10];
-    absl::SNPrintF(pid_buf, sizeof(pid_buf), "%d", pid);
-    absl::SNPrintF(expanded_debugger_command, sizeof(expanded_debugger_command),
-                   "%s", debugger_command);
-    if (ExpandTokens(expanded_debugger_command,
-                     sizeof(expanded_debugger_command), pid_buf,
-                     invoker_name)) {
+    SpanPrintF(pid_buf, "%d", pid);
+    SpanPrintF(expanded_debugger_command, "%s", debugger_command);
+    if (ExpandTokens(expanded_debugger_command, pid_buf, invoker_name)) {
       ABSL_RAW_LOG(INFO, "Invoking %s -c '%s'", shell,
                    expanded_debugger_command);
       execl(shell, shell, "-c", expanded_debugger_command, nullptr);
@@ -571,10 +577,9 @@ static SiField ClassifyActiveSiField(int signo, const siginfo_t& si) {
 // sender's si_code and PID into `signal_sender` for other signals (except
 // SIGPOLL, which leaves both buffers untouched).
 static void FormatSignalDescription(int signo, const void* uc,
-                                    const siginfo_t& si, char* signal_desc,
-                                    size_t signal_desc_size,
-                                    char* signal_sender,
-                                    size_t signal_sender_size) {
+                                    const siginfo_t& si,
+                                    absl::Span<char> signal_desc,
+                                    absl::Span<char> signal_sender) {
 #ifndef __APPLE__
   if (signo == SIGPOLL) {
     return;
@@ -584,8 +589,8 @@ static void FormatSignalDescription(int signo, const void* uc,
   const SiField field = ClassifyActiveSiField(signo, si);
 
   if (field == SiField::kPid) {
-    absl::SNPrintF(signal_sender, signal_sender_size,
-                   ", si_code=%d, from PID %d", si.si_code, si.si_pid);
+    SpanPrintF(signal_sender, ", si_code=%d, from PID %d", si.si_code,
+               si.si_pid);
     return;
   }
 
@@ -593,13 +598,12 @@ static void FormatSignalDescription(int signo, const void* uc,
       si.si_code != SEGV_MAPERR) {
     // This very likely means that we've hit a general protection fault,
     // and not a page fault. See b/27134779 for details.
-    absl::SNPrintF(signal_desc, signal_desc_size, ", si_code=%d, see <link>",
-                   si.si_code);
+    SpanPrintF(signal_desc, ", si_code=%d, see <link>", si.si_code);
     return;
   }
 
   if (field == SiField::kNone) {
-    absl::SNPrintF(signal_desc, signal_desc_size, ", si_code=%d", si.si_code);
+    SpanPrintF(signal_desc, ", si_code=%d", si.si_code);
     return;
   }
 
@@ -608,8 +612,8 @@ static void FormatSignalDescription(int signo, const void* uc,
 
 #if defined(SEGV_PKUERR)
   if (signo == SIGSEGV && si.si_code == SEGV_PKUERR) {
-    absl::SNPrintF(signal_desc, signal_desc_size, " (@%p), pkey=%d, see <link>",
-                   si.si_addr, si.si_pkey);
+    SpanPrintF(signal_desc, " (@%p), pkey=%d, see <link>", si.si_addr,
+               si.si_pkey);
     return;
   }
 #endif  // SEGV_PKUERR
@@ -621,10 +625,10 @@ static void FormatSignalDescription(int signo, const void* uc,
     // -fsanitize-trap= mode.
     if (base::AddressIsReadable(pc) && base::AddressIsReadable(pc + 3) &&
         pc[0] == 0x67 && pc[1] == 0x0f && pc[2] == 0xb9 && pc[3] == 0x40) {
-      absl::SNPrintF(signal_desc, signal_desc_size,
-                     " (UD1"
-                     "@%p), see <link>\n",
-                     pc);
+      SpanPrintF(signal_desc,
+                 " (UD1"
+                 "@%p), see <link>\n",
+                 pc);
       return;
     }
   }
@@ -640,40 +644,36 @@ static void FormatSignalDescription(int signo, const void* uc,
       // Clang ubsan generates brk #(ubsan_type | 'U'<<8) in
       // -fsanitize-trap= mode.
       if ((insn & 0xffe0001f) == 0xd4200000 && ((insn >> 13) & 255) == 'U') {
-        absl::SNPrintF(signal_desc, signal_desc_size,
-                       " (TRAP"
-                       "@ %p), see <link>\n",
-                       pc);
+        SpanPrintF(signal_desc,
+                   " (TRAP"
+                   "@ %p), see <link>\n",
+                   pc);
         return;
       }
     }
   }
 #endif
 
-  absl::SNPrintF(signal_desc, signal_desc_size,
-                 " (@%p), si_code=%d, see <link>", si.si_addr, si.si_code);
+  SpanPrintF(signal_desc, " (@%p), si_code=%d, see <link>", si.si_addr,
+             si.si_code);
 }
 
-static void FormatSignalMessage(char* buf, int bufsize, int signo,
-                                const void* uc, siginfo_t* si, bool dump_trace,
-                                int cpu) {
+static void FormatSignalMessage(absl::Span<char> buf, int signo, const void* uc,
+                                siginfo_t* si, bool dump_trace, int cpu) {
   char on_cpu[32] = {0};
   char signal_desc[128] = {0};
   char signal_sender[32] = {0};
 
-  // We trust (here and elsewhere) absl::SNPrintF to be async-signal safe.
   if (cpu != -1) {
-    absl::SNPrintF(on_cpu, sizeof(on_cpu), " on cpu %d", cpu);
+    SpanPrintF(on_cpu, " on cpu %d", cpu);
   }
   if (si) {
-    FormatSignalDescription(signo, uc, *si, signal_desc, sizeof(signal_desc),
-                            signal_sender, sizeof(signal_sender));
+    FormatSignalDescription(signo, uc, *si, signal_desc, signal_sender);
   }
 
-  absl::SNPrintF(buf, bufsize,
-                 "*** %s%s received by PID %d (TID %d)%s%s; %s***\n",
-                 SigName(signo), signal_desc, getpid(), GetTID(), on_cpu,
-                 signal_sender, dump_trace ? "stack trace: " : "");
+  SpanPrintF(buf, "*** %s%s received by PID %d (TID %d)%s%s; %s***\n",
+             SigName(signo), signal_desc, getpid(), GetTID(), on_cpu,
+             signal_sender, dump_trace ? "stack trace: " : "");
 }
 
 namespace base {
@@ -823,7 +823,7 @@ static void LoopingSignalHandler(int signo, siginfo_t* si, void* uc) {
   base::internal::EmitSymbolizerURL(uc);
 
   char buf[250];
-  FormatSignalMessage(buf, sizeof(buf), signo, uc, si, true, -1);
+  FormatSignalMessage(buf, signo, uc, si, true, -1);
   (void)write(STDERR_FILENO, buf, strlen(buf));
 
   DumpPCAndStackTraceForSignalHandler(uc, DebugWriteToStderr, nullptr);
@@ -832,8 +832,7 @@ static void LoopingSignalHandler(int signo, siginfo_t* si, void* uc) {
   sigprocmask(SIG_SETMASK, &prev_sigset, nullptr);
 
   while (true) {
-    absl::SNPrintF(buf, sizeof(buf), "%s",
-                   "Sleeping for you to attach to me.\n");
+    SpanPrintF(buf, "%s", "Sleeping for you to attach to me.\n");
     (void)write(STDERR_FILENO, buf, strlen(buf));
 
     poll(nullptr, 0, std::numeric_limits<int32_t>::max());
@@ -939,7 +938,7 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
 
   // If SP is mis-aligned, re-align it.
   if ((usp & (sizeof(sp) - 1)) != 0) {
-    absl::SNPrintF(buf, sizeof(buf), "WARNING: mis-aligned stack: %p\n", sp);
+    SpanPrintF(buf, "WARNING: mis-aligned stack: %p\n", sp);
     (*writerfn)(buf, writerfn_arg);
     usp &= ~(sizeof(usp) - 1);  // Round down.
     sp = reinterpret_cast<void**>(usp);
@@ -968,11 +967,10 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
   (*writerfn)("--- Stack contents: ---\n", writerfn_arg);
   // Note: stack_high is the last readable word
   // (i.e. 1 word below actual end of stack).
-  absl::SNPrintF(buf, sizeof(buf),
-                 "  --- Stack boundaries: [%p, %p) --- (%zuKiB)\n",
-                 reinterpret_cast<void*>(stack_low),
-                 reinterpret_cast<void*>(stack_high + sizeof(sp)),
-                 (stack_high + sizeof(sp) - stack_low) / 1024);
+  SpanPrintF(buf, "  --- Stack boundaries: [%p, %p) --- (%zuKiB)\n",
+             reinterpret_cast<void*>(stack_low),
+             reinterpret_cast<void*>(stack_high + sizeof(sp)),
+             (stack_high + sizeof(sp) - stack_low) / 1024);
   (*writerfn)(buf, writerfn_arg);
 
   // The JVM likes to install its own guard pages on some threads. If it has,
@@ -987,7 +985,7 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
   // end of the last readable page.
   {
     if (!base::AddressIsReadable(reinterpret_cast<void*>(sp))) {
-      absl::SNPrintF(buf, sizeof(buf), "WARNING: stack unreadable: %p\n", sp);
+      SpanPrintF(buf, "WARNING: stack unreadable: %p\n", sp);
       (*writerfn)(buf, writerfn_arg);
       return;
     }
@@ -1011,8 +1009,8 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
   bool reached_end_of_stack = false;
   for (; content_words > 0 && !reached_end_of_stack;
        content_words -= words_per_line, sp += words_per_line) {
-    int n = absl::SNPrintF(buf, sizeof(buf), "  0x%0*" PRIxPTR ":", width,
-                           reinterpret_cast<intptr_t>(sp));
+    int n = SpanPrintF(buf, "  0x%0*" PRIxPTR ":", width,
+                       reinterpret_cast<intptr_t>(sp));
     for (int j = 0; j < std::min(words_per_line, content_words); ++j) {
       if (reinterpret_cast<size_t>(sp + j) < stack_low ||
           stack_high < reinterpret_cast<size_t>(sp + j)) {
@@ -1020,10 +1018,10 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
         reached_end_of_stack = true;
         break;
       }
-      n += absl::SNPrintF(buf + n, sizeof(buf) - n, " 0x%0*" PRIxPTR, width,
-                          reinterpret_cast<intptr_t>(sp[j]));
+      n += SpanPrintF(absl::MakeSpan(buf).subspan(n), " 0x%0*" PRIxPTR, width,
+                      reinterpret_cast<intptr_t>(sp[j]));
     }
-    absl::SNPrintF(buf + n, sizeof(buf) - n, "\n");
+    SpanPrintF(absl::MakeSpan(buf).subspan(n), "\n");
     (*writerfn)(buf, writerfn_arg);
   }
 #endif  // !PORTABLE_BASE
@@ -1182,7 +1180,6 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
   }
 
   // Describe what happened (safely!) on stdout.
-  // We trust absl::SNPrintF to be async-termination-safe, here and elsewhere.
 
   // Block GOOGLE_OBSCURE_SIGNAL while writing tracebacks to avoid lock
   // inversion between lock used in libunwind and the spinlock used in
@@ -1205,8 +1202,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
   base::internal::EmitSymbolizerURL(uc);
 
   char sigmsg[250];
-  FormatSignalMessage(sigmsg, sizeof(sigmsg), signo, uc, si, dump_trace,
-                      my_cpu);
+  FormatSignalMessage(sigmsg, signo, uc, si, dump_trace, my_cpu);
   (void)write(STDERR_FILENO, sigmsg, strlen(sigmsg));
 
   if (dump_trace) {
@@ -1254,7 +1250,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
         absl::LogSeverityAtLeast::kInfinity);
 
     if (!dump_trace) {
-      FormatSignalMessage(sigmsg, sizeof(sigmsg), signo, uc, si, true, my_cpu);
+      FormatSignalMessage(sigmsg, signo, uc, si, true, my_cpu);
     }
 
     if (signo == SIGTERM) {
