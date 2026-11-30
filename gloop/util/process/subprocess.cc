@@ -932,8 +932,11 @@ void SubProcess::SendFatalError(absl::string_view msg, int arg_errno) {
   SendChildToParentMessage(arg_errno ? arg_errno : -1, msg,
                            child_buffers_->info_msgs, 0, nullptr);
   for (;;) {
-    // We never return from this method
-    lss__exit(1, &child_errno_);
+    // We never return from this method. Terminate the whole child process:
+    // lss__exit() would terminate only this thread, and under TSan, lss_fork()
+    // can start a TSan background thread in the child, which would then keep
+    // the child alive.
+    lss_exit_group(1, &child_errno_);
   }
 }
 
@@ -1438,7 +1441,8 @@ void SubProcess::ForkedChild(struct ChildArgs* args) {
   // Instead, we will inform the parent process and then have it report
   // a (fake) SIGABRT condition to the caller.
   SendFatalError("exec() failed");
-  lss__exit(127, &child_errno_);  // We never get here
+  // NOLINTNEXTLINE(clang-diagnostic-unreachable-code)
+  lss_exit_group(127, &child_errno_);  // We never get here
 }
 
 // CloneFnc()
@@ -1701,7 +1705,7 @@ void SubProcess::ForkAndExec(bool* success) {
       if ((pid = lss_fork(&clone_errno)) == 0) {
         ForkedChild(&args);
         for (;;) {
-          lss__exit(1, &clone_errno);
+          lss_exit_group(1, &clone_errno);
         }
       }
       break;

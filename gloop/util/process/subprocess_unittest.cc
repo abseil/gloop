@@ -1606,7 +1606,7 @@ class DoomedSubProcess : public SubProcess {
  private:
   void Fail(int child_to_parent_fd) {
     if (fail_how_ == FailHow::EXIT) {
-      lss__exit(2, &child_errno_);
+      lss_exit_group(2, &child_errno_);
     } else if (fail_how_ == FailHow::KILL) {
       lss_kill(lss_getpid(&child_errno_), SIGKILL, &child_errno_);
     } else if (fail_how_ == FailHow::TERM) {
