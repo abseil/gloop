@@ -261,6 +261,8 @@ namespace base {
 // intended use is to allow programs to safely install handlers before
 // InitGoogle (for example, to avoid conflicts with language runtimes that may
 // convert an otherwise-fatal signal into an exception or panic).
+// `info` and `context` must be non-null pointers to `siginfo_t` and
+// `ucontext_t` (as passed to an `SA_SIGINFO` signal handler).
 void HandleOrRaiseFailureSignal(int signo, siginfo_t* info, void* context);
 
 class CrashData {
