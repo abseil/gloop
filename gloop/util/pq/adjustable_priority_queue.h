@@ -45,6 +45,7 @@
 #include <list>
 #include <vector>
 
+#include "absl/base/macros.h"
 #include "absl/log/check.h"
 #include "gloop/util/pq/adjustable-heap.h"
 
@@ -142,7 +143,7 @@ AdjustablePriorityQueue<T, Comp, HeapIndexManip>::AdjustablePriorityQueue(
     Iter first, Iter last, const Comp& c, const HeapIndexManip& m)
     : c_(c), imanip_(m), elems_(first, last) {
   if (elems_.empty()) return;
-  std::make_heap(elems_.begin(), elems_.end(),
+  std::make_heap(elems_.data(), elems_.data() + elems_.size(),
                  [this](T* a, T* b) { return c_(*a, *b); });
   for (size_t i = 0; i < elems_.size(); i++) {
     imanip_.SetHeapIndex(elems_[i], i);
@@ -215,7 +216,7 @@ void AdjustablePriorityQueue<T, C, I>::Add(T* val) {
   // vector<T>::resize(), but maybe T is not default-constructible.
   elems_.push_back(val);
   const ssize_t sminus1 = Size() - 1;
-  util::pq::AdjustUpwards(elems_.begin(), sminus1, val,
+  util::pq::AdjustUpwards(elems_.data(), sminus1, val,
                           LowerPriorityThan<T, C>(&c_), &imanip);
 }
 
@@ -224,15 +225,17 @@ void AdjustablePriorityQueue<T, C, I>::NoteChangedPriority(T* val) {
   AQPSetHeapIndex<T, C, I> imanip(this);
   LowerPriorityThan<T, C> lower_priority(&c_);
   const ssize_t i = imanip_.GetHeapIndex(*val);
+  ABSL_HARDENING_ASSERT(i >= 0 && static_cast<size_t>(i) < elems_.size());
+  DCHECK_EQ(elems_[i], val);
   const ssize_t parent = (i - 1) / 2;
   if (i > 0 && lower_priority(elems_[parent], val)) {
     elems_[i] = elems_[parent];
     imanip_.SetHeapIndex(elems_[i], i);
-    util::pq::AdjustUpwards(elems_.begin(), parent, val, lower_priority,
+    util::pq::AdjustUpwards(elems_.data(), parent, val, lower_priority,
                             &imanip);
   } else {
     const ssize_t size = Size();
-    util::pq::AdjustDownwards(elems_.begin(), i, size, val, lower_priority,
+    util::pq::AdjustDownwards(elems_.data(), i, size, val, lower_priority,
                               &imanip);
   }
 }
@@ -255,15 +258,15 @@ void AdjustablePriorityQueue<T, C, I>::Remove(T* val) {
 template <class T, class C, class I>
 void AdjustablePriorityQueue<T, C, I>::Pop() {
   const size_t size = elems_.size();
-  DCHECK_GT(size, size_t{0});
+  ABSL_HARDENING_ASSERT(size > 0);
   AQPSetHeapIndex<T, C, I> imanip(this);
   LowerPriorityThan<T, C> lower_priority(&c_);
   T* v = elems_[size - 1];  // Load early as this also serves as Prefetch.
-  size_t i = util::pq::AdjustHoleDownwards(elems_.begin(), size_t{0}, size,
+  size_t i = util::pq::AdjustHoleDownwards(elems_.data(), size_t{0}, size,
                                            lower_priority, &imanip);
   elems_.pop_back();
   if (i + 1 == size) return;
-  util::pq::AdjustUpwards(elems_.begin(), i, v, lower_priority, &imanip);
+  util::pq::AdjustUpwards(elems_.data(), i, v, lower_priority, &imanip);
 }
 
 template <class T, class C, class I>

@@ -25,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/macros.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/random/random.h"
 #include "absl/strings/str_cat.h"
@@ -249,6 +250,80 @@ TEST(AdjustablePriorityQueueTest, FunctorCompression) {
   };
   EXPECT_EQ(sizeof(AdjustablePriorityQueue<TestElement, Cmp>),
             kBaseSize + kFunctorSize);
+}
+
+TEST(AdjustablePriorityQueueTest, PopAndAdjustOrdering) {
+  ACMRandom r(271828);
+  constexpr int64_t kNumElements = 127;
+  std::vector<TestElement> elements(kNumElements);
+  AdjustablePriorityQueue<TestElement> pq;
+  for (int64_t i = 0; i < kNumElements; ++i) {
+    elements[i].priority = absl::Uniform<int32_t>(r, 0, 10000);
+    elements[i].label = i;
+    pq.Add(&elements[i]);
+  }
+  pq.CheckValid();
+
+  // Exercise upward priority adjustment to the root.
+  elements[kNumElements - 1].priority = 20000.0;
+  pq.NoteChangedPriority(&elements[kNumElements - 1]);
+  EXPECT_EQ(pq.Top(), &elements[kNumElements - 1]);
+  pq.CheckValid();
+
+  // Exercise downward priority adjustment from the root (index 0).
+  elements[kNumElements - 1].priority = -1.0;
+  pq.NoteChangedPriority(&elements[kNumElements - 1]);
+  pq.CheckValid();
+
+  double prev_priority = pq.Top()->priority;
+  int64_t popped = 0;
+  while (!pq.IsEmpty()) {
+    const TestElement* top = pq.Top();
+    EXPECT_LE(top->priority, prev_priority);
+    prev_priority = top->priority;
+    pq.Pop();
+    pq.CheckValid();
+    ++popped;
+  }
+  EXPECT_EQ(popped, kNumElements);
+}
+
+TEST(AdjustablePriorityQueueDeathTest, OutOfBoundsHeapIndexTraps) {
+#if GTEST_HAS_DEATH_TEST
+  bool is_hardened = false;
+  ABSL_HARDENING_ASSERT([&is_hardened]() {
+    is_hardened = true;
+    return true;
+  }());
+  if (!is_hardened) {
+    GTEST_SKIP() << "This test requires ABSL_HARDENING_ASSERT to be enabled";
+  }
+
+  std::vector<TestElement> elements(5);
+  AdjustablePriorityQueue<TestElement> pq;
+  pq.SetCapacity(8);
+  for (int i = 0; i < 5; ++i) {
+    elements[i].priority = i;
+    pq.Add(&elements[i]);
+  }
+  ASSERT_LT(pq.Size(), pq.Capacity());
+
+  TestElement unqueued;  // heap_index defaults to -777777
+  EXPECT_DEATH(pq.NoteChangedPriority(&unqueued), "");
+
+  TestElement past_size;
+  past_size.heap_index = pq.Size();
+  EXPECT_DEATH(pq.NoteChangedPriority(&past_size), "");
+
+  TestElement past_capacity;
+  past_capacity.heap_index = pq.Capacity();
+  EXPECT_DEATH(pq.NoteChangedPriority(&past_capacity), "");
+
+  AdjustablePriorityQueue<TestElement> empty_pq;
+  EXPECT_DEATH(empty_pq.Pop(), "");
+#else
+  GTEST_SKIP() << "Death tests are not supported";
+#endif
 }
 
 void BM_Pop(benchmark::State& state) {

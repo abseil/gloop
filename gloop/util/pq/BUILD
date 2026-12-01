@@ -35,6 +35,7 @@ cc_library(
     deps = [
         ":adjustable-heap",
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log:check",
     ],
 )
@@ -47,6 +48,7 @@ cc_test(
         "//gloop:gloop_test_main",
         "//gloop/util/gtl:stl_util",
         "//gloop/util/random:acmrandom",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/random",
         "@abseil-cpp//absl/strings",
