@@ -823,6 +823,8 @@ static void LoopingSignalHandler(int signo, siginfo_t* si, void* uc) {
   // or use stdio or iostreams or do anything that uses those things.
   // Since we want to let the user attach to us, we can't call the
   // full-blown stack dumper, but we do dump a basic stack to stderr.
+  ABSL_RAW_DCHECK(si != nullptr, "siginfo must be non-null");
+  ABSL_RAW_DCHECK(uc != nullptr, "ucontext must be non-null");
 
   // Block GOOGLE_OBSCURE_SIGNAL while writing tracebacks to avoid lock
   // inversion in libunwind.
@@ -1073,6 +1075,8 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
 
   base::internal::failed_tid.compare_exchange_strong(
       old_tid, my_tid, std::memory_order_relaxed, std::memory_order_relaxed);
+  ABSL_RAW_DCHECK(si != nullptr, "siginfo must be non-null");
+  ABSL_RAW_DCHECK(uc != nullptr, "ucontext must be non-null");
 
   if (old_tid != -1) {
     // If this code does crash, we don't want to start it all over again.
@@ -1359,6 +1363,8 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
 namespace base {
 
 void HandleOrRaiseFailureSignal(int signo, siginfo_t* info, void* context) {
+  ABSL_RAW_CHECK(info != nullptr, "siginfo must be non-null");
+  ABSL_RAW_CHECK(context != nullptr, "ucontext must be non-null");
   // Use memory_order_acquire here to ensure that the subsequent read to
   // FLAGS_infinite_loop_on_signal will not race on flag parsing.
   bool handle_signo = base::internal::handle_failure_signal[signo].load(
