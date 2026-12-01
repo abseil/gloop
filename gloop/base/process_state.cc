@@ -573,6 +573,21 @@ static SiField ClassifyActiveSiField(int signo, const siginfo_t& si) {
 #endif
 }
 
+// Returns true if a signal is likely a general protection fault rather than a
+// page fault. On Linux, x86 #GP is delivered via exc_general_protection() ->
+// gp_user_force_sig_segv() -> force_sig(SIGSEGV) (arch/x86/kernel/traps.c,
+// kernel/signal.c), which zeroes siginfo_t and sets si_code = SI_KERNEL.
+// On non-Linux, keep the existing heuristic as-is.
+static bool IsGeneralProtectionFault(int signo, const siginfo_t& si) {
+  if (signo != SIGSEGV) return false;
+#ifdef __linux__
+  return si.si_code == SI_KERNEL;
+#else
+  return ClassifyActiveSiField(signo, si) == SiField::kAddr &&
+         si.si_addr == nullptr && si.si_code != SEGV_MAPERR;
+#endif
+}
+
 // Formats details of `si` into `signal_desc` for fault signals, or the
 // sender's si_code and PID into `signal_sender` for other signals (except
 // SIGPOLL, which leaves both buffers untouched).
@@ -594,8 +609,7 @@ static void FormatSignalDescription(int signo, const void* uc,
     return;
   }
 
-  if (signo == SIGSEGV && (field == SiField::kNone || si.si_addr == nullptr) &&
-      si.si_code != SEGV_MAPERR) {
+  if (IsGeneralProtectionFault(signo, si)) {
     // This very likely means that we've hit a general protection fault,
     // and not a page fault. See b/27134779 for details.
     SpanPrintF(signal_desc, ", si_code=%d, see <link>", si.si_code);

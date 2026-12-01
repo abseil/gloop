@@ -61,6 +61,7 @@
 #include "gtest/gtest.h"
 
 using testing::AllOf;
+using testing::Conditional;
 using testing::ContainsRegex;
 using testing::HasSubstr;
 using testing::Not;
@@ -711,6 +712,42 @@ TEST(StackTraceDeathTest, HandleSigtrapWithNonBrkptSiCodeDoesNotFault) {
       },
       ContainsRegex("\\*\\*\\* SIGTRAP \\(@0x1234\\).*received by PID "));
 }
+
+#ifdef __linux__
+struct SigsegvGpfCase {
+  int si_code;
+  bool expect_gpf;
+};
+
+class SigsegvGpfDeathTest : public ::testing::TestWithParam<SigsegvGpfCase> {};
+
+TEST_P(SigsegvGpfDeathTest, ReportsGpfOnlyForSiKernel) {
+  const SigsegvGpfCase param = GetParam();
+  siginfo_t si = {
+      .si_signo = SIGSEGV,
+      .si_code = param.si_code,
+  };
+  const auto gpf_matcher = HasSubstr(
+      absl::StrCat("*** SIGSEGV, si_code=", param.si_code, ", see <link>"));
+  EXPECT_DEATH(
+      {
+        absl::SetFlag(&FLAGS_suppress_failure_output, false);
+        base::HandleOrRaiseFailureSignal(SIGSEGV, &si, nullptr);
+        _exit(1);
+      },
+      AllOf(HasSubstr("*** SIGSEGV"),
+            HasSubstr(absl::StrCat("si_code=", param.si_code)),
+            HasSubstr("received by PID "),
+            Conditional(param.expect_gpf, gpf_matcher, Not(gpf_matcher))));
+}
+
+INSTANTIATE_TEST_SUITE_P(SiCodes, SigsegvGpfDeathTest,
+                         testing::Values(SigsegvGpfCase{SI_KERNEL, true},
+                                         SigsegvGpfCase{SI_SIGIO, false},
+                                         SigsegvGpfCase{SI_TIMER, false},
+                                         SigsegvGpfCase{SI_KERNEL + 1, false},
+                                         SigsegvGpfCase{SEGV_ACCERR, false}));
+#endif  // __linux__
 
 TEST(StackTraceDeathTest, RaiseSigtrapDoesNotFault) {
 #ifdef ABSL_HAVE_HWADDRESS_SANITIZER
