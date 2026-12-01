@@ -517,7 +517,6 @@ constexpr int kRedZoneSize = 0;
 #endif
 
 static uintptr_t StackPointerFromUcontext(const void* uc) {
-  if (uc == nullptr) return 0;
   const ucontext_t* const ucp = reinterpret_cast<const ucontext_t*>(uc);
 #if defined(__x86_64__)
   return ucp->uc_mcontext.gregs[REG_RSP];
@@ -681,9 +680,7 @@ static void FormatSignalMessage(absl::Span<char> buf, int signo, const void* uc,
   if (cpu != -1) {
     SpanPrintF(on_cpu, " on cpu %d", cpu);
   }
-  if (si) {
-    FormatSignalDescription(signo, uc, *si, signal_desc, signal_sender);
-  }
+  FormatSignalDescription(signo, uc, *si, signal_desc, signal_sender);
 
   SpanPrintF(buf, "*** %s%s received by PID %d (TID %d)%s%s; %s***\n",
              SigName(signo), signal_desc, getpid(), GetTID(), on_cpu,
@@ -937,7 +934,7 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
     case SIGSEGV:
     case SIGILL:
     case SIGFPE: {
-      if (si != nullptr) crash_addr = reinterpret_cast<uintptr_t>(si->si_addr);
+      crash_addr = reinterpret_cast<uintptr_t>(si->si_addr);
       break;
     }
   }

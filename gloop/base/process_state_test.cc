@@ -681,16 +681,17 @@ TEST_P(InvokeDebuggerWithCommandLongTokensTest, ExpansionOverflow) {
 INSTANTIATE_TEST_SUITE_P(LongTokens, InvokeDebuggerWithCommandLongTokensTest,
                          testing::Values("%w", "%p", "%f"));
 
-TEST(StackTraceDeathTest, HandleSigsegvWithNullUcontextDoesNotFault) {
+TEST(StackTraceDeathTest, HandleSigsegvWithZeroUcontextDoesNotFault) {
   siginfo_t si = {
       .si_signo = SIGSEGV,
       .si_code = SEGV_MAPERR,
   };
   si.si_addr = reinterpret_cast<void*>(0x1234);
+  ucontext_t uc{};
   EXPECT_DEATH(
       {
         absl::SetFlag(&FLAGS_suppress_failure_output, false);
-        base::HandleOrRaiseFailureSignal(SIGSEGV, &si, nullptr);
+        base::HandleOrRaiseFailureSignal(SIGSEGV, &si, &uc);
         _exit(1);
       },
       AllOf(ContainsRegex("\\*\\*\\* SIGSEGV \\(@0x1234\\).*received by PID "),
@@ -704,10 +705,11 @@ TEST(StackTraceDeathTest, HandleSigtrapWithNonBrkptSiCodeDoesNotFault) {
       .si_code = TRAP_TRACE,
   };
   si.si_addr = reinterpret_cast<void*>(0x1234);
+  ucontext_t uc = {};
   EXPECT_DEATH(
       {
         absl::SetFlag(&FLAGS_suppress_failure_output, false);
-        base::HandleOrRaiseFailureSignal(SIGTRAP, &si, nullptr);
+        base::HandleOrRaiseFailureSignal(SIGTRAP, &si, &uc);
         _exit(1);
       },
       ContainsRegex("\\*\\*\\* SIGTRAP \\(@0x1234\\).*received by PID "));
@@ -729,10 +731,11 @@ TEST_P(SigsegvGpfDeathTest, ReportsGpfOnlyForSiKernel) {
   };
   const auto gpf_matcher = HasSubstr(
       absl::StrCat("*** SIGSEGV, si_code=", param.si_code, ", see <link>"));
+  ucontext_t uc = {};
   EXPECT_DEATH(
       {
         absl::SetFlag(&FLAGS_suppress_failure_output, false);
-        base::HandleOrRaiseFailureSignal(SIGSEGV, &si, nullptr);
+        base::HandleOrRaiseFailureSignal(SIGSEGV, &si, &uc);
         _exit(1);
       },
       AllOf(HasSubstr("*** SIGSEGV"),
@@ -804,9 +807,10 @@ class UnreadableSignalAddrDeathTest
 };
 
 TEST_P(UnreadableSignalAddrDeathTest, DoesNotFault) {
+  ucontext_t uc = {};
   EXPECT_DEATH(
       {
-        base::HandleOrRaiseFailureSignal(si_.si_signo, &si_, nullptr);
+        base::HandleOrRaiseFailureSignal(si_.si_signo, &si_, &uc);
         _exit(1);
       },
       "\\*\\*\\* SIG(ILL|TRAP) (.|\\n)*received by PID ");
