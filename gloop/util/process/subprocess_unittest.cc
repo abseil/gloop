@@ -31,6 +31,26 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <dirent.h>
+#include <sys/prctl.h>
+#ifndef PR_SCHED_CORE
+#define PR_SCHED_CORE 62
+#endif
+#ifndef PR_SCHED_CORE_GET
+#define PR_SCHED_CORE_GET 0
+#endif
+#ifndef PR_SCHED_CORE_CREATE
+#define PR_SCHED_CORE_CREATE 1
+#endif
+#ifndef PR_SCHED_CORE_SHARE_FROM
+#define PR_SCHED_CORE_SHARE_FROM 3
+#endif
+#ifndef PR_SCHED_CORE_SCOPE_THREAD
+#define PR_SCHED_CORE_SCOPE_THREAD 0
+#endif
+#endif
+
 #include <algorithm>
 #include <csignal>
 #include <cstdint>
@@ -1625,3 +1645,542 @@ class DoomedSubProcess : public SubProcess {
     }
   }
 };
+
+TEST_F(SubProcessTest, CoreSchedShareFromDefaultNoOp) {
+  SubProcess sp;
+  EXPECT_EQ(sp.core_sched_errno(), 0);
+  sp.SetProgram("/bin/true", {"true"});
+  ASSERT_TRUE(sp.Start()) << sp.error_text();
+  EXPECT_EQ(sp.core_sched_errno(), 0);
+  ASSERT_TRUE(sp.Wait());
+  EXPECT_EQ(sp.exit_status(), 0);
+
+  sp.SetCoreSchedShareFrom(0, 0);
+  ASSERT_TRUE(sp.Start()) << sp.error_text();
+  EXPECT_EQ(sp.core_sched_errno(), 0);
+  ASSERT_TRUE(sp.Wait());
+  EXPECT_EQ(sp.exit_status(), 0);
+
+  sp.SetCoreSchedShareFrom(-1, -1);
+  ASSERT_TRUE(sp.Start()) << sp.error_text();
+  EXPECT_EQ(sp.core_sched_errno(), 0);
+  ASSERT_TRUE(sp.Wait());
+  EXPECT_EQ(sp.exit_status(), 0);
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+namespace {
+
+int GetCoreSchedCookie(pid_t tid, uint64_t* cookie) {
+  if (prctl(PR_SCHED_CORE, PR_SCHED_CORE_GET, static_cast<uintptr_t>(tid),
+            PR_SCHED_CORE_SCOPE_THREAD,
+            reinterpret_cast<uintptr_t>(cookie)) != 0) {
+    return errno;
+  }
+  return 0;
+}
+
+int CountOpenFds() {
+  DIR* dir = opendir("/proc/self/fd");
+  if (dir == nullptr) return -1;
+  int count = 0;
+  while (struct dirent* entry = readdir(dir)) {
+    if (entry->d_name[0] != '.') {
+      ++count;
+    }
+  }
+  closedir(dir);
+  return count;
+}
+
+bool SigSetsEqual(const sigset_t& a, const sigset_t& b) {
+  for (int sig = 1; sig < NSIG; ++sig) {
+    if (sigismember(&a, sig) != sigismember(&b, sig)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+TEST_F(SubProcessTest, CoreSchedShareFromInheritsCookieAndResetsParent) {
+  const pid_t self_pid = getpid();
+  uint64_t main_cookie = 0;
+  int probe_err = GetCoreSchedCookie(self_pid, &main_cookie);
+  thread::Options thread_options;
+  thread_options.set_joinable(true);
+
+  if (probe_err == ENODEV) {
+    ClosureThread worker(thread_options, "CoreSchedEnodevWorker", [&]() {
+      SubProcess sp;
+      sp.SetProgram("/bin/true", {"true"});
+      sp.SetCoreSchedShareFrom(GetTID(), self_pid);
+      ASSERT_TRUE(sp.Start()) << sp.error_text();
+      EXPECT_EQ(sp.core_sched_errno(), ENODEV);
+      ASSERT_TRUE(sp.Wait());
+      EXPECT_EQ(sp.exit_status(), 0);
+    });
+    worker.Start();
+    worker.Join();
+    return;
+  }
+  if (probe_err != 0) {
+    GTEST_SKIP() << "PR_SCHED_CORE unavailable: " << base::StrError(probe_err);
+  }
+
+  absl::Notification ready;
+  absl::Notification done;
+  pid_t helper_tid = 0;
+  uint64_t helper_cookie = 0;
+  int create_err = 0;
+  ClosureThread helper(thread_options, "CoreSchedHelper", [&]() {
+    helper_tid = GetTID();
+    if (prctl(PR_SCHED_CORE, PR_SCHED_CORE_CREATE, 0,
+              PR_SCHED_CORE_SCOPE_THREAD, 0) != 0) {
+      create_err = errno;
+    } else {
+      create_err = GetCoreSchedCookie(0, &helper_cookie);
+    }
+    ready.Notify();
+    done.WaitForNotification();
+    if (create_err == 0) {
+      prctl(PR_SCHED_CORE, PR_SCHED_CORE_SHARE_FROM,
+            static_cast<uintptr_t>(self_pid), PR_SCHED_CORE_SCOPE_THREAD, 0);
+    }
+  });
+  helper.Start();
+  absl::Cleanup stop_helper = [&]() {
+    done.Notify();
+    helper.Join();
+  };
+  ready.WaitForNotification();
+  if (create_err != 0) {
+    GTEST_SKIP() << "PR_SCHED_CORE_CREATE unavailable: "
+                 << base::StrError(create_err);
+  }
+  ASSERT_NE(helper_cookie, 0u);
+  ASSERT_NE(helper_cookie, main_cookie);
+
+  // Run Start() from a worker thread so `self_pid` (the thread-group leader)
+  // remains an unmodified thread holding `main_cookie`, matching how
+  // multi-threaded callers reset the spawning worker thread after fork/clone.
+  ClosureThread spawner(thread_options, "CoreSchedSpawner", [&]() {
+    ASSERT_NE(GetTID(), self_pid);
+    for (pid_t reset_tid : {self_pid, static_cast<pid_t>(0)}) {
+      SubProcess sp;
+      sp.SetChannelAction(CHAN_STDIN, ACTION_PIPE);
+      sp.SetProgram("/bin/cat", {"cat"});
+      sp.SetCoreSchedShareFrom(helper_tid, reset_tid);
+      ASSERT_TRUE(sp.Start()) << sp.error_text();
+      EXPECT_EQ(sp.core_sched_errno(), 0);
+
+      uint64_t parent_cookie_after = 0;
+      ASSERT_EQ(GetCoreSchedCookie(0, &parent_cookie_after), 0);
+      EXPECT_EQ(parent_cookie_after, main_cookie);
+      EXPECT_NE(parent_cookie_after, helper_cookie);
+
+      uint64_t child_cookie = 0;
+      ASSERT_EQ(GetCoreSchedCookie(sp.pid(), &child_cookie), 0);
+      EXPECT_EQ(child_cookie, helper_cookie);
+
+      sp.Close(CHAN_STDIN);
+      ASSERT_TRUE(sp.Wait());
+      EXPECT_EQ(sp.exit_status(), 0);
+    }
+  });
+  spawner.Start();
+  spawner.Join();
+}
+
+TEST_F(SubProcessTest, CoreSchedShareFromRejectsSelfResetTid) {
+  const pid_t self_tid = GetTID();
+  const int baseline_fds = CountOpenFds();
+  ASSERT_GT(baseline_fds, 0);
+
+  sigset_t mask_before;
+  ASSERT_EQ(sigprocmask(SIG_SETMASK, nullptr, &mask_before), 0);
+
+  uint64_t cookie_before = 0;
+  const int probe_err = GetCoreSchedCookie(0, &cookie_before);
+
+  std::vector<pid_t> self_reset_tids = {self_tid};
+  if (self_tid == getpid()) {
+    self_reset_tids.push_back(0);
+  }
+
+  for (pid_t reset_tid : self_reset_tids) {
+    SubProcess sp;
+    sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+    sp.SetProgram("/bin/true", {"true"});
+    int pipe_fds[2];
+    ASSERT_EQ(pipe(pipe_fds), 0);
+    sp.SetChannelFD(CHAN_STDERR, pipe_fds[1]);
+    sp.SetCoreSchedShareFrom(self_tid, reset_tid);
+    const bool started = sp.Start();
+    const int start_errno = errno;
+    EXPECT_FALSE(started);
+    EXPECT_EQ(start_errno, EINVAL);
+    EXPECT_EQ(sp.core_sched_errno(), EINVAL);
+    EXPECT_THAT(sp.error_text(), HasSubstr("reset_tid distinct"));
+    EXPECT_FALSE(sp.running());
+    EXPECT_EQ(fcntl(pipe_fds[1], F_GETFD), -1);
+    EXPECT_EQ(errno, EBADF);
+    close(pipe_fds[0]);
+
+    sigset_t mask_after;
+    ASSERT_EQ(sigprocmask(SIG_SETMASK, nullptr, &mask_after), 0);
+    EXPECT_TRUE(SigSetsEqual(mask_before, mask_after));
+  }
+
+  if (probe_err == 0) {
+    uint64_t cookie_after = 0;
+    ASSERT_EQ(GetCoreSchedCookie(0, &cookie_after), 0);
+    EXPECT_EQ(cookie_after, cookie_before);
+  }
+  EXPECT_EQ(CountOpenFds(), baseline_fds);
+}
+
+TEST_F(SubProcessTest, CoreSchedShareFromPullFailureAbortsWithoutLeakingFds) {
+  uint64_t cookie = 0;
+  int probe_err = GetCoreSchedCookie(0, &cookie);
+  if (probe_err != 0) {
+    GTEST_SKIP() << "PR_SCHED_CORE unavailable: " << base::StrError(probe_err);
+  }
+
+  const int baseline_fds = CountOpenFds();
+  ASSERT_GT(baseline_fds, 0);
+
+  const pid_t self_pid = getpid();
+  const pid_t invalid_tid = std::numeric_limits<pid_t>::max();
+  thread::Options thread_options;
+  thread_options.set_joinable(true);
+  ClosureThread spawner(thread_options, "CoreSchedPullFailSpawner", [&]() {
+    sigset_t mask_before;
+    ASSERT_EQ(sigprocmask(SIG_SETMASK, nullptr, &mask_before), 0);
+
+    SubProcess sp;
+    sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+    sp.SetProgram("/bin/true", {"true"});
+    sp.SetCoreSchedShareFrom(invalid_tid, self_pid);
+
+    for (int i = 0; i < 16; ++i) {
+      int pipe_fds[2];
+      ASSERT_EQ(pipe(pipe_fds), 0);
+      sp.SetChannelFD(CHAN_STDERR, pipe_fds[1]);
+      const bool started = sp.Start();
+      const int start_errno = errno;
+      EXPECT_FALSE(started);
+      EXPECT_EQ(start_errno, ESRCH);
+      EXPECT_EQ(sp.core_sched_errno(), ESRCH);
+      EXPECT_THAT(sp.error_text(), HasSubstr("PR_SCHED_CORE"));
+      EXPECT_FALSE(sp.running());
+      EXPECT_EQ(sp.exit_status(), SubProcess::kExecFailed);
+      EXPECT_EQ(fcntl(pipe_fds[1], F_GETFD), -1);
+      EXPECT_EQ(errno, EBADF);
+      close(pipe_fds[0]);
+
+      sigset_t mask_after;
+      ASSERT_EQ(sigprocmask(SIG_SETMASK, nullptr, &mask_after), 0);
+      EXPECT_TRUE(SigSetsEqual(mask_before, mask_after));
+    }
+
+    int reuse_pipe[2];
+    ASSERT_EQ(pipe(reuse_pipe), 0);
+    sp.SetChannelFD(CHAN_STDERR, reuse_pipe[1]);
+    sp.SetCoreSchedShareFrom(0, 0);
+    ASSERT_TRUE(sp.Start()) << sp.error_text();
+    EXPECT_EQ(sp.core_sched_errno(), 0);
+    EXPECT_THAT(sp.error_text(), IsEmpty());
+    ASSERT_TRUE(sp.Wait());
+    EXPECT_EQ(sp.exit_status(), 0);
+    close(reuse_pipe[0]);
+  });
+  spawner.Start();
+  spawner.Join();
+
+  EXPECT_EQ(CountOpenFds(), baseline_fds);
+}
+
+TEST_F(SubProcessTest, CoreSchedShareFromRejectsInvalidAndTaintedResetTid) {
+  const pid_t self_pid = getpid();
+  uint64_t main_cookie = 0;
+  const int probe_err = GetCoreSchedCookie(self_pid, &main_cookie);
+  if (probe_err != 0) {
+    GTEST_SKIP() << "PR_SCHED_CORE unavailable: " << base::StrError(probe_err);
+  }
+
+  const int baseline_fds = CountOpenFds();
+  ASSERT_GT(baseline_fds, 0);
+
+  thread::Options thread_options;
+  thread_options.set_joinable(true);
+
+  absl::Notification ready;
+  absl::Notification done;
+  pid_t tainted_tid = 0;
+  int create_err = 0;
+  ClosureThread tainted(thread_options, "CoreSchedTaintedReset", [&]() {
+    tainted_tid = GetTID();
+    if (prctl(PR_SCHED_CORE, PR_SCHED_CORE_CREATE, 0,
+              PR_SCHED_CORE_SCOPE_THREAD, 0) != 0) {
+      create_err = errno;
+    }
+    ready.Notify();
+    done.WaitForNotification();
+    if (create_err == 0) {
+      prctl(PR_SCHED_CORE, PR_SCHED_CORE_SHARE_FROM,
+            static_cast<uintptr_t>(self_pid), PR_SCHED_CORE_SCOPE_THREAD, 0);
+    }
+  });
+  tainted.Start();
+  absl::Cleanup stop_tainted = [&]() {
+    done.Notify();
+    tainted.Join();
+  };
+  ready.WaitForNotification();
+  if (create_err != 0) {
+    GTEST_SKIP() << "PR_SCHED_CORE_CREATE unavailable: "
+                 << base::StrError(create_err);
+  }
+
+  ClosureThread spawner(thread_options, "CoreSchedResetValidation", [&]() {
+    sigset_t mask_before;
+    ASSERT_EQ(sigprocmask(SIG_SETMASK, nullptr, &mask_before), 0);
+
+    // 1. effective_reset_tid == from_tid is rejected with EINVAL pre-pull.
+    {
+      SubProcess sp;
+      sp.SetProgram("/bin/true", {"true"});
+      sp.SetCoreSchedShareFrom(self_pid, self_pid);
+      const bool started = sp.Start();
+      const int start_errno = errno;
+      EXPECT_FALSE(started);
+      EXPECT_EQ(start_errno, EINVAL);
+      EXPECT_EQ(sp.core_sched_errno(), EINVAL);
+      EXPECT_THAT(sp.error_text(), HasSubstr("distinct from from_tid"));
+      EXPECT_FALSE(sp.running());
+    }
+
+    // 2. Nonexistent reset_tid aborts pre-pull with ESRCH (no child spawned,
+    // no parent crash, no fallback to getpid()).
+    {
+      SubProcess sp;
+      sp.SetProgram("/bin/true", {"true"});
+      sp.SetCoreSchedShareFrom(tainted_tid, std::numeric_limits<pid_t>::max());
+      const bool started = sp.Start();
+      const int start_errno = errno;
+      EXPECT_FALSE(started);
+      EXPECT_EQ(start_errno, ESRCH);
+      EXPECT_EQ(sp.core_sched_errno(), ESRCH);
+      EXPECT_THAT(sp.error_text(), HasSubstr("PR_SCHED_CORE_GET, reset_tid"));
+      EXPECT_FALSE(sp.running());
+    }
+
+    // 3. Tainted reset_tid (non-zero cookie != caller baseline) is rejected
+    // pre-pull with EINVAL without changing the caller's cookie.
+    {
+      SubProcess sp;
+      sp.SetProgram("/bin/true", {"true"});
+      sp.SetCoreSchedShareFrom(self_pid, tainted_tid);
+      const bool started = sp.Start();
+      const int start_errno = errno;
+      EXPECT_FALSE(started);
+      EXPECT_EQ(start_errno, EINVAL);
+      EXPECT_EQ(sp.core_sched_errno(), EINVAL);
+      EXPECT_THAT(sp.error_text(), HasSubstr("does not match baseline"));
+      EXPECT_FALSE(sp.running());
+    }
+
+    // 4. When baseline cookie is non-zero (e.g. core-scheduled container),
+    // from_tid sharing reset_tid's non-zero cookie is rejected with EINVAL.
+    if (main_cookie != 0) {
+      SubProcess sp;
+      sp.SetProgram("/bin/true", {"true"});
+      sp.SetCoreSchedShareFrom(GetTID(), self_pid);
+      const bool started = sp.Start();
+      const int start_errno = errno;
+      EXPECT_FALSE(started);
+      EXPECT_EQ(start_errno, EINVAL);
+      EXPECT_EQ(sp.core_sched_errno(), EINVAL);
+      EXPECT_THAT(sp.error_text(), HasSubstr("shares non-zero cookie"));
+      EXPECT_FALSE(sp.running());
+    }
+
+    // 5. An isolated calling thread (holding its own non-zero cookie) cannot
+    // reset from self_pid (even when main_cookie == 0), preventing silent
+    // stripping of the caller's pre-existing core-scheduling isolation.
+    {
+      PCHECK(prctl(PR_SCHED_CORE, PR_SCHED_CORE_CREATE, 0,
+                   PR_SCHED_CORE_SCOPE_THREAD, 0) == 0);
+      uint64_t isolated_cookie = 0;
+      ASSERT_EQ(GetCoreSchedCookie(0, &isolated_cookie), 0);
+      ASSERT_NE(isolated_cookie, 0u);
+      ASSERT_NE(isolated_cookie, main_cookie);
+
+      for (pid_t reset_tid : {static_cast<pid_t>(0), self_pid}) {
+        SubProcess sp;
+        sp.SetProgram("/bin/true", {"true"});
+        sp.SetCoreSchedShareFrom(tainted_tid, reset_tid);
+        const bool started = sp.Start();
+        const int start_errno = errno;
+        EXPECT_FALSE(started);
+        EXPECT_EQ(start_errno, EINVAL);
+        EXPECT_EQ(sp.core_sched_errno(), EINVAL);
+        EXPECT_THAT(sp.error_text(), HasSubstr("does not match baseline"));
+        EXPECT_FALSE(sp.running());
+      }
+
+      uint64_t isolated_after = 0;
+      ASSERT_EQ(GetCoreSchedCookie(0, &isolated_after), 0);
+      EXPECT_EQ(isolated_after, isolated_cookie);
+
+      PCHECK(prctl(PR_SCHED_CORE, PR_SCHED_CORE_SHARE_FROM,
+                   static_cast<uintptr_t>(self_pid), PR_SCHED_CORE_SCOPE_THREAD,
+                   0) == 0);
+    }
+
+    uint64_t cookie_after = 0;
+    ASSERT_EQ(GetCoreSchedCookie(0, &cookie_after), 0);
+    EXPECT_EQ(cookie_after, main_cookie);
+
+    sigset_t mask_after;
+    ASSERT_EQ(sigprocmask(SIG_SETMASK, nullptr, &mask_after), 0);
+    EXPECT_TRUE(SigSetsEqual(mask_before, mask_after));
+  });
+  spawner.Start();
+  spawner.Join();
+
+  EXPECT_EQ(CountOpenFds(), baseline_fds);
+}
+
+namespace {
+
+class CoreSchedResetHookSubProcess : public SubProcess {
+ public:
+  explicit CoreSchedResetHookSubProcess(std::function<void()> hook)
+      : hook_(std::move(hook)) {}
+
+ protected:
+  void TEST_AfterForkBeforeCoreSchedReset() override {
+    if (hook_) {
+      hook_();
+    }
+  }
+
+ private:
+  std::function<void()> hook_;
+};
+
+}  // namespace
+
+using SubProcessCoreSchedDeathTest = SubProcessTest;
+
+TEST_F(SubProcessCoreSchedDeathTest, ResetFailureKillsProcess) {
+  uint64_t cookie = 0;
+  int probe_err = GetCoreSchedCookie(0, &cookie);
+  if (probe_err != 0) {
+    GTEST_SKIP() << "PR_SCHED_CORE unavailable: " << base::StrError(probe_err);
+  }
+  ASSERT_EXIT(
+      {
+        absl::Notification from_ready;
+        absl::Notification from_done;
+        absl::Notification reset_ready;
+        absl::Notification let_reset_exit;
+        pid_t helper_tid = 0;
+        pid_t reset_tid = 0;
+        thread::Options thread_options;
+        thread_options.set_joinable(true);
+        ClosureThread helper(thread_options, "CoreSchedDeathHelper", [&]() {
+          helper_tid = GetTID();
+          PCHECK(prctl(PR_SCHED_CORE, PR_SCHED_CORE_CREATE, 0,
+                       PR_SCHED_CORE_SCOPE_THREAD, 0) == 0);
+          from_ready.Notify();
+          from_done.WaitForNotification();
+        });
+        ClosureThread reset_helper(thread_options, "CoreSchedDeathReset",
+                                   [&]() {
+                                     reset_tid = GetTID();
+                                     reset_ready.Notify();
+                                     let_reset_exit.WaitForNotification();
+                                   });
+        helper.Start();
+        reset_helper.Start();
+        from_ready.WaitForNotification();
+        reset_ready.WaitForNotification();
+
+        CoreSchedResetHookSubProcess sp([&]() {
+          let_reset_exit.Notify();
+          reset_helper.Join();
+          uint64_t tmp = 0;
+          while (GetCoreSchedCookie(reset_tid, &tmp) == 0) {
+            sched_yield();
+          }
+        });
+        sp.SetProgram("/bin/true", {"true"});
+        sp.SetCoreSchedShareFrom(helper_tid, reset_tid);
+        sp.Start();
+        from_done.Notify();
+        helper.Join();
+        _exit(0);
+      },
+      ::testing::KilledBySignal(SIGKILL),
+      "Failed to reset parent core scheduling cookie after fork/clone");
+}
+
+TEST_F(SubProcessCoreSchedDeathTest, ResetCookieMismatchKillsProcess) {
+  uint64_t cookie = 0;
+  int probe_err = GetCoreSchedCookie(0, &cookie);
+  if (probe_err != 0) {
+    GTEST_SKIP() << "PR_SCHED_CORE unavailable: " << base::StrError(probe_err);
+  }
+  ASSERT_EXIT(
+      {
+        absl::Notification from_ready;
+        absl::Notification from_done;
+        absl::Notification reset_ready;
+        absl::Notification taint_reset;
+        absl::Notification reset_tainted;
+        pid_t helper_tid = 0;
+        pid_t reset_tid = 0;
+        thread::Options thread_options;
+        thread_options.set_joinable(true);
+        ClosureThread helper(thread_options, "CoreSchedMismatchHelper", [&]() {
+          helper_tid = GetTID();
+          PCHECK(prctl(PR_SCHED_CORE, PR_SCHED_CORE_CREATE, 0,
+                       PR_SCHED_CORE_SCOPE_THREAD, 0) == 0);
+          from_ready.Notify();
+          from_done.WaitForNotification();
+        });
+        ClosureThread reset_helper(
+            thread_options, "CoreSchedMismatchReset", [&]() {
+              reset_tid = GetTID();
+              reset_ready.Notify();
+              taint_reset.WaitForNotification();
+              PCHECK(prctl(PR_SCHED_CORE, PR_SCHED_CORE_CREATE, 0,
+                           PR_SCHED_CORE_SCOPE_THREAD, 0) == 0);
+              reset_tainted.Notify();
+              from_done.WaitForNotification();
+            });
+        helper.Start();
+        reset_helper.Start();
+        from_ready.WaitForNotification();
+        reset_ready.WaitForNotification();
+
+        CoreSchedResetHookSubProcess sp([&]() {
+          taint_reset.Notify();
+          reset_tainted.WaitForNotification();
+        });
+        sp.SetProgram("/bin/true", {"true"});
+        sp.SetCoreSchedShareFrom(helper_tid, reset_tid);
+        sp.Start();
+        from_done.Notify();
+        helper.Join();
+        reset_helper.Join();
+        _exit(0);
+      },
+      ::testing::KilledBySignal(SIGKILL),
+      "Failed to reset parent core scheduling cookie after fork/clone");
+}
+#endif
