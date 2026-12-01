@@ -31,11 +31,15 @@
 #ifndef THIRD_PARTY_GLOOP_THREAD_FIBER_INIT_DOMAIN_H_
 #define THIRD_PARTY_GLOOP_THREAD_FIBER_INIT_DOMAIN_H_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
+#include "absl/flags/declare.h"
 #include "gloop/base/scheduling/domain.h"
 #include "gloop/base/scheduling/scheduler.h"
+
+ABSL_DECLARE_FLAG(int32_t, fibers_default_domain_concurrency);
 
 namespace thread {
 
