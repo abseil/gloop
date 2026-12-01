@@ -1467,6 +1467,38 @@ TEST(CountingMutexTest, CountingMutexLockMaybe) {
   mu.AssertNotHeld();
 }
 
+TEST(CountingMutexTest, UninitializedRseqThreadSlowPath) {
+  // Fresh std::threads start with __rseq_abi.cpu_id == -1 before percpu init.
+  // Exercise RefFast() on both active handle storage and null_handle_.
+  CountingMutex mu;
+  std::thread([&] {
+    bool locked = mu.try_lock_shared();
+    EXPECT_TRUE(locked);
+    if (locked) mu.unlock_shared();
+  }).join();
+  std::thread([&] {
+    mu.lock_shared();
+    mu.unlock_shared();
+  }).join();
+
+  mu.lock();
+  std::thread([&] {
+    bool locked = mu.try_lock_shared();
+    EXPECT_FALSE(locked);
+    if (locked) mu.unlock_shared();
+  }).join();
+  absl::Notification acquired;
+  std::thread blocked([&] {
+    mu.lock_shared();
+    acquired.Notify();
+    mu.unlock_shared();
+  });
+  EXPECT_FALSE(WaitFor(acquired, absl::Milliseconds(50)));
+  mu.unlock();
+  EXPECT_TRUE(WaitFor(acquired));
+  blocked.join();
+}
+
 enum LockContention { kSingle, kShared };
 
 template <typename RWL, LockContention contention>
