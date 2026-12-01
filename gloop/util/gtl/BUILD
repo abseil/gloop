@@ -560,6 +560,7 @@ cc_library(
         ":compare",
         ":heterogeneous_lookup",
         ":manual_constructor",
+        ":requires",
         ":stl_util",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",

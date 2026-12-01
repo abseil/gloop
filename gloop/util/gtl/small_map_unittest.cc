@@ -38,6 +38,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/internal/test_instance_tracker.h"
@@ -56,7 +57,10 @@ namespace {
 using ::absl::StrCat;
 using ::absl::test_internal::InstanceTracker;      // NOLINT(build/namespaces)
 using ::absl::test_internal::MovableOnlyInstance;  // NOLINT(build/namespaces)
+using ::testing::ElementsAre;
+using ::testing::Eq;
 using ::testing::Pair;
+using ::testing::Pointee;
 using ::testing::UnorderedElementsAre;
 
 TEST(SmallMap, General) {
@@ -363,9 +367,6 @@ MATCHER_P(MoveOnlyValue, value,
 TEST(SmallMap, MoveOnlyContents) {
   InstanceTracker tracker;
   using MoveOnlyMap = small_map<std::map<int, MovableOnlyInstance>>;
-  using ::testing::ElementsAre;
-  using ::testing::Pair;
-  using ::testing::UnorderedElementsAre;
   tracker.ResetCopiesMovesSwaps();
   {
     MoveOnlyMap src;
@@ -400,11 +401,6 @@ TEST(SmallMap, MoveOnlyContents) {
 TEST(SmallMap, DefaultAndMoveOnlyContents) {
   using MoveOrDefaultMap = small_map<std::map<int, std::unique_ptr<int>>>;
   using ::std::make_unique;
-  using ::testing::ElementsAre;
-  using ::testing::Eq;
-  using ::testing::Pair;
-  using ::testing::Pointee;
-  using ::testing::UnorderedElementsAre;
   MoveOrDefaultMap src;
   // We can insert() a temporary (rvalue) pair or use operator[] because
   // std::unique_ptr<> is default constructible.
@@ -431,9 +427,6 @@ TEST(SmallMap, DefaultAndMoveOnlyContents) {
 
 TEST(SmallMap, MovesToBigMap) {
   using MoveOnlyMap = small_map<std::map<int, MovableOnlyInstance>>;
-  using ::testing::ElementsAre;
-  using ::testing::Pair;
-  using ::testing::UnorderedElementsAre;
   MoveOnlyMap src;
   for (int i = 0; i < 5; ++i) {
     src.insert({i, MovableOnlyInstance(i + 10)});
@@ -618,6 +611,66 @@ TEST(SmallMap, Reserve) {
   EXPECT_EQ(1, sm.count(1));
   EXPECT_TRUE(sm.contains(1));
   EXPECT_EQ(2, sm[1]);
+}
+
+struct TrackingReserveHashMap : absl::flat_hash_map<int, int> {
+  using Base = absl::flat_hash_map<int, int>;
+  using Base::Base;
+
+  void reserve(size_t n) {
+    reserve_calls.emplace_back(n, size());
+    Base::reserve(n);
+  }
+
+  // Recorded (requested_capacity, map_size_before_reserve) pairs.
+  std::vector<std::pair<size_t, size_t>> reserve_calls;
+};
+
+TEST(SmallMap, OperatorBracketReservesOnConvertToRealMap) {
+  small_map<TrackingReserveHashMap, 4> sm;
+  for (int i = 0; i < 4; ++i) sm[i] = i * 10;
+  EXPECT_FALSE(sm.using_full_map());
+
+  sm[4] = 40;
+  ASSERT_TRUE(sm.using_full_map());
+  EXPECT_THAT(sm.map()->reserve_calls, ElementsAre(Pair(5, 0)));
+}
+
+TEST(SmallMap, InsertReservesOnConvertToRealMap) {
+  small_map<TrackingReserveHashMap, 4> sm;
+  for (int i = 0; i < 4; ++i) sm.insert({i, i * 10});
+  EXPECT_FALSE(sm.using_full_map());
+
+  sm.insert({4, 40});
+  ASSERT_TRUE(sm.using_full_map());
+  EXPECT_THAT(sm.map()->reserve_calls, ElementsAre(Pair(5, 0)));
+}
+
+TEST(SmallMap, EmplaceReservesOnConvertToRealMap) {
+  small_map<TrackingReserveHashMap, 4> sm;
+  for (int i = 0; i < 4; ++i) sm.emplace(i, i * 10);
+  EXPECT_FALSE(sm.using_full_map());
+
+  sm.emplace(4, 40);
+  ASSERT_TRUE(sm.using_full_map());
+  EXPECT_THAT(sm.map()->reserve_calls, ElementsAre(Pair(5, 0)));
+}
+
+TEST(SmallMap, ReserveCallsMapReserveOnceOnConvertToRealMap) {
+  small_map<TrackingReserveHashMap, 4> sm;
+  sm[1] = 10;
+  sm[2] = 20;
+  EXPECT_FALSE(sm.using_full_map());
+
+  // reserve() should reserve the target capacity once before moving entries
+  // out of the inline array.
+  sm.reserve(100);
+  ASSERT_TRUE(sm.using_full_map());
+  EXPECT_THAT(sm.map()->reserve_calls, ElementsAre(Pair(100, 0)));
+  EXPECT_THAT(sm, UnorderedElementsAre(Pair(1, 10), Pair(2, 20)));
+
+  sm.reserve(200);
+  EXPECT_THAT(sm.map()->reserve_calls, ElementsAre(Pair(100, 0), Pair(200, 2)));
 }
 
 TEST(SmallMap, InsertRange) {

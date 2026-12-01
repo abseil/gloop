@@ -66,6 +66,7 @@
 #include "gloop/util/gtl/compare.h"
 #include "gloop/util/gtl/heterogeneous_lookup.h"
 #include "gloop/util/gtl/manual_constructor.h"
+#include "gloop/util/gtl/requires.h"
 #include "gloop/util/gtl/stl_util.h"
 
 namespace gtl {
@@ -476,7 +477,7 @@ class small_map {
         }
       }
       if (size_ == kArraySize) {
-        ConvertToRealMap();
+        ConvertToRealMap(kArraySize + 1);
         return (*map_)[key];
       } else {
         array_[size_].Init(key, data_type());
@@ -668,14 +669,13 @@ class small_map {
 
   // Invalidates all iterators.
   void reserve(size_t n) {
-    if (n <= kArraySize && !using_full_map()) return;
-
-    if (!using_full_map()) {
+    if (using_full_map()) {
+      map()->reserve(n);
+    } else if (n > kArraySize) {
       // Allow conversion to real map if we are told it's going to be bigger
       // anyway.
-      ConvertToRealMap();
+      ConvertToRealMap(n);
     }
-    map()->reserve(n);
   }
 
   int size() const {
@@ -758,7 +758,7 @@ class small_map {
     }
 
     if (size_ == kArraySize) {
-      ConvertToRealMap();  // Invalidates all iterators!
+      ConvertToRealMap(kArraySize + 1);  // Invalidates all iterators!
       auto ret = map_->insert(std::forward<U>(x));
       return {iterator(ret.first), ret.second};
     }
@@ -791,7 +791,7 @@ class small_map {
     }
   }
 
-  void ConvertToRealMap() {
+  void ConvertToRealMap(size_t min_capacity) {
     // Move the current elements into a temporary array.
     ManualConstructor<value_type> temp_array[kArraySize];
 
@@ -804,6 +804,10 @@ class small_map {
     // Initialize the map.
     size_ = -1;
     functor_(&map_);
+    if constexpr (gtl::Requires<NormalMap&>(
+                      [](auto&& m) -> decltype(m.reserve(size_t{})) {})) {
+      map_->reserve(min_capacity);
+    }
 
     // Insert elements into it.
     for (int i = 0; i < temp_size; i++) {
