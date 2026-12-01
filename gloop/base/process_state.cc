@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/ucontext.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -95,8 +96,6 @@
 #endif  // GOOGLE_ENABLE_SIGNAL_HANDLERS
 
 #if !PORTABLE_BASE
-#include <sys/ucontext.h>  // ucontext_t
-
 #endif  // PORTABLE_BASE
 
 ABSL_FLAG(bool, infinite_loop_on_signal, false,
@@ -516,19 +515,17 @@ constexpr int kRedZoneSize = 0;
 #error Implement me.
 #endif
 
-static uintptr_t StackPointerFromUcontext(const void* uc) {
-  if (uc == nullptr) return 0;
-  const ucontext_t* const ucp = reinterpret_cast<const ucontext_t*>(uc);
+static uintptr_t StackPointerFromUcontext(const ucontext_t& uc) {
 #if defined(__x86_64__)
-  return ucp->uc_mcontext.gregs[REG_RSP];
+  return uc.uc_mcontext.gregs[REG_RSP];
 #elif defined(__i386__)
-  return ucp->uc_mcontext.gregs[REG_ESP];
+  return uc.uc_mcontext.gregs[REG_ESP];
 #elif defined(__arm__)
-  return ucp->uc_mcontext.arm_sp;
+  return uc.uc_mcontext.arm_sp;
 #elif defined(__aarch64__)
-  return ucp->uc_mcontext.sp;
+  return uc.uc_mcontext.sp;
 #elif defined(__riscv)
-  return ucp->uc_mcontext.__gregs[REG_SP];
+  return uc.uc_mcontext.__gregs[REG_SP];
 #else
 #error Implement me.
 #endif
@@ -591,7 +588,7 @@ static bool IsGeneralProtectionFault(int signo, const siginfo_t& si) {
 // Formats details of `si` into `signal_desc` for fault signals, or the
 // sender's si_code and PID into `signal_sender` for other signals (except
 // SIGPOLL, which leaves both buffers untouched).
-static void FormatSignalDescription(int signo, const void* uc,
+static void FormatSignalDescription(int signo, const ucontext_t& uc,
                                     const siginfo_t& si,
                                     absl::Span<char> signal_desc,
                                     absl::Span<char> signal_sender) {
@@ -672,8 +669,9 @@ static void FormatSignalDescription(int signo, const void* uc,
              si.si_code);
 }
 
-static void FormatSignalMessage(absl::Span<char> buf, int signo, const void* uc,
-                                siginfo_t* si, bool dump_trace, int cpu) {
+static void FormatSignalMessage(absl::Span<char> buf, int signo,
+                                const ucontext_t& uc, const siginfo_t& si,
+                                bool dump_trace, int cpu) {
   char on_cpu[32] = {0};
   char signal_desc[128] = {0};
   char signal_sender[32] = {0};
@@ -681,9 +679,7 @@ static void FormatSignalMessage(absl::Span<char> buf, int signo, const void* uc,
   if (cpu != -1) {
     SpanPrintF(on_cpu, " on cpu %d", cpu);
   }
-  if (si) {
-    FormatSignalDescription(signo, uc, *si, signal_desc, signal_sender);
-  }
+  FormatSignalDescription(signo, uc, si, signal_desc, signal_sender);
 
   SpanPrintF(buf, "*** %s%s received by PID %d (TID %d)%s%s; %s***\n",
              SigName(signo), signal_desc, getpid(), GetTID(), on_cpu,
@@ -818,7 +814,7 @@ static void BlockGoogleObscureSignal(sigset_t* prev) {
 // in it.
 
 // The actual signal handler function
-static void LoopingSignalHandler(int signo, siginfo_t* si, void* uc) {
+static void LoopingSignalHandler(int signo, siginfo_t* psi, void* vuc) {
   // *** WARNING ***
   //
   // This code is called from a signal handler, and must be fully
@@ -827,6 +823,9 @@ static void LoopingSignalHandler(int signo, siginfo_t* si, void* uc) {
   // Since we want to let the user attach to us, we can't call the
   // full-blown stack dumper, but we do dump a basic stack to stderr.
 
+  siginfo_t& si = *psi;
+  ucontext_t& uc = *static_cast<ucontext_t*>(vuc);
+
   // Block GOOGLE_OBSCURE_SIGNAL while writing tracebacks to avoid lock
   // inversion in libunwind.
   sigset_t prev_sigset;
@@ -834,13 +833,13 @@ static void LoopingSignalHandler(int signo, siginfo_t* si, void* uc) {
 
   // Emit a symbolizer URL now (if possible) in case PC dumping below
   // fails during symbolization.
-  base::internal::EmitSymbolizerURL(uc);
+  base::internal::EmitSymbolizerURL(&uc);
 
   char buf[250];
   FormatSignalMessage(buf, signo, uc, si, true, -1);
   (void)write(STDERR_FILENO, buf, strlen(buf));
 
-  DumpPCAndStackTraceForSignalHandler(uc, DebugWriteToStderr, nullptr);
+  DumpPCAndStackTraceForSignalHandler(&uc, DebugWriteToStderr, nullptr);
 
   // Restore the previous mask to unblock GOOGLE_OBSCURE_SIGNAL while we loop.
   sigprocmask(SIG_SETMASK, &prev_sigset, nullptr);
@@ -918,16 +917,16 @@ ABSL_ATTRIBUTE_NO_SANITIZE_THREAD
 ABSL_ATTRIBUTE_NO_SANITIZE_ADDRESS
 // MSan may complain on reading "random" uninitialized stack.
 ABSL_ATTRIBUTE_NO_SANITIZE_MEMORY
-static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
-                              siginfo_t* si, DebugWriter* writerfn,
-                              void* writerfn_arg) {
+static void DumpStackContents(StackDumpMode mode, const ucontext_t& uc,
+                              int signo, const siginfo_t& si,
+                              DebugWriter* writerfn, void* writerfn_arg) {
 #if !PORTABLE_BASE
   char buf[250];
   uintptr_t usp = StackPointerFromUcontext(uc);
   if (usp == 0) return;
   uintptr_t crash_addr = usp;
 
-  // If the signal is one for which si->si_addr (the address that caused
+  // If the signal is one for which si.si_addr (the address that caused
   // the crash) is set, record that address in crash_addr. It could be
   // below the SP at crash due to e.g. red zone access, or it could be
   // completely unrelated to stack at all (when crash is not caused by the
@@ -937,7 +936,7 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
     case SIGSEGV:
     case SIGILL:
     case SIGFPE: {
-      if (si != nullptr) crash_addr = reinterpret_cast<uintptr_t>(si->si_addr);
+      crash_addr = reinterpret_cast<uintptr_t>(si.si_addr);
       break;
     }
   }
@@ -1046,7 +1045,7 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
 // cleanup so that our failure will not have been in vain.
 // This is essentially flushing all our global resources.
 
-static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
+static void FailureSignalHandler(int signo, siginfo_t* psi, void* vuc) {
   // *** WARNING ***
   //
   // This code is called from a signal handler when the program crashes!
@@ -1077,12 +1076,15 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
   base::internal::failed_tid.compare_exchange_strong(
       old_tid, my_tid, std::memory_order_relaxed, std::memory_order_relaxed);
 
+  siginfo_t& si = *psi;
+  ucontext_t& uc = *static_cast<ucontext_t*>(vuc);
+
   if (old_tid != -1) {
     // If this code does crash, we don't want to start it all over again.
     // That would create an infinite loop.  So, we set a flag on entry;
     // if the flag is already set, we invoke the default signal handler.
 
-    void* pc = GetPC(uc);
+    void* pc = GetPC(&uc);
 
     // Block GOOGLE_OBSCURE_SIGNAL while writing tracebacks to avoid lock
     // inversion in libunwind.
@@ -1091,7 +1093,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
 
     // Emit a symbolizer URL now (if possible) in case PC dumping below
     // fails during symbolization.
-    base::internal::EmitSymbolizerURL(uc);
+    base::internal::EmitSymbolizerURL(&uc);
 
     ABSL_RAW_LOG(
         ERROR,
@@ -1107,7 +1109,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
 
 #if defined(BASE_PROCESS_STATE_USE_SYS_RESOURCE_H)
       // while waiting, execute safe failure callbacks and closures
-      base::internal::ExecuteFailureCallbacks(signo, si, uc, kSafe);
+      base::internal::ExecuteFailureCallbacks(signo, &si, &uc, kSafe);
 #endif  // defined(BASE_PROCESS_STATE_USE_SYS_RESOURCE_H)
       struct timespec ts, rem;
       // enough time to write STDERR output, dump the core file, etc.
@@ -1213,7 +1215,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
 
   // Emit a symbolizer URL now (if possible) in case PC dumping below
   // fails during symbolization.
-  base::internal::EmitSymbolizerURL(uc);
+  base::internal::EmitSymbolizerURL(&uc);
 
   char sigmsg[250];
   FormatSignalMessage(sigmsg, signo, uc, si, dump_trace, my_cpu);
@@ -1223,16 +1225,16 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
     // Now, we write a stack trace, for the current thread, ONLY to stderr.
     // That way, even if nothing else works, at least we get a basic stack.
     // This should be async-termination-safe.
-    DumpPCAndStackTraceForSignalHandler(uc, DebugWriteToStderr, nullptr);
+    DumpPCAndStackTraceForSignalHandler(&uc, DebugWriteToStderr, nullptr);
   }
 
 #if defined(BASE_PROCESS_STATE_USE_SYS_RESOURCE_H)
   // Execute known-safe callbacks and closures
-  base::internal::ExecuteFailureCallbacks(signo, si, uc, kSafe);
+  base::internal::ExecuteFailureCallbacks(signo, &si, &uc, kSafe);
 #endif  // defined(BASE_PROCESS_STATE_USE_SYS_RESOURCE_H)
 
 #if defined(BASE_USE_SIGNAL_H)
-  base::internal::ExecuteCrashDataCallback(signo, si, uc, my_cpu);
+  base::internal::ExecuteCrashDataCallback(signo, &si, &uc, my_cpu);
 #endif  // defined(BASE_USE_SIGNAL_H)
 
   // *** TRANSITION ***
@@ -1275,7 +1277,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
       LOG(ERROR) << sigmsg;
     }
     DumpPCAndStackTraceForSignalHandler(
-        uc, base::DebugWriteToStream,
+        &uc, base::DebugWriteToStream,
         &absl::LogErrorStreamer(::absl::SourceLocation::current()).stream());
   }
 #endif  // !PORTABLE_BASE
@@ -1292,7 +1294,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
   } else {
     // Dump the registers when the program crashed.
     DumpRegisterContext(
-        uc, base::DebugWriteToStream,
+        &uc, base::DebugWriteToStream,
         &absl::LogWarningStreamer(::absl::SourceLocation::current()).stream());
     if (dump_trace) {
       DumpStackContents(
@@ -1310,7 +1312,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
     // which dumps the address map.
     // Code in //gloop/thread/thread.cc replaces it which a function
     // to dump *every* thread's stack.
-    (*thread_stack_dumper)(uc);
+    (*thread_stack_dumper)(&uc);
 
     // reset the alarm timeout
 #if !PORTABLE_BASE
@@ -1323,7 +1325,7 @@ static void FailureSignalHandler(int signo, siginfo_t* si, void* uc) {
   }
 
 #if defined(BASE_PROCESS_STATE_USE_SYS_RESOURCE_H)
-  base::internal::ExecuteFailureCallbacks(signo, si, uc, kUnsafe);
+  base::internal::ExecuteFailureCallbacks(signo, &si, &uc, kUnsafe);
 #endif  // defined(BASE_PROCESS_STATE_USE_SYS_RESOURCE_H)
   // Flush the log files one last time, before we die.
   base_logging::logging_internal::ReprintFatalMessage();
