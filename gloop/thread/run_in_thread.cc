@@ -22,9 +22,11 @@
 
 #include <cerrno>
 #include <csignal>
+#include <ctime>
 
 #include "absl/log/check.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "gloop/base/scheduling/scheduling_mode.h"
 #include "gloop/base/signal-handler.h"
@@ -49,9 +51,14 @@ void RunInThread::NotifyThread(const LiveThread* target_thread,
     return;
   }
 
+  // Compute the deadline once, so that EINTR or extra semaphore posts (which
+  // restart the wait) cannot extend it past timeout_ms.
+  //
   // Note that a large real-time step backwards (e.g., due to an NTP
   // step) could make this code wait longer than desired.  That's not
   // considered a real worry.
+  const timespec deadline =
+      absl::ToTimespec(absl::Now() + absl::Milliseconds(timeout_ms));
 
   while (pthread_kill(target_thread->tid_, 0) == 0 && !done()) {
     // If the request timed out, give up.  Otherwise, we keep trying.
@@ -59,8 +66,7 @@ void RunInThread::NotifyThread(const LiveThread* target_thread,
     // delivery of the signal, and is intended to use sem_ only to get
     // wakeup notifications from the target thread.)
 
-    int result = thread::internal::OsSemaphoreTimedWaitRelative(
-        &sem_, absl::Milliseconds(timeout_ms));
+    int result = thread::internal::OsSemaphoreTimedWait(&sem_, &deadline);
 
     //
     // This code compensates for some buggy sem_timedwait implementations:

@@ -1735,6 +1735,84 @@ TEST(ThreadTest, CheckInEachSignalDisabled) {
             0);
 }
 
+void NoOpSignalHandler(int sig) {}
+
+// Verifies that the in_each timeout bounds the total wait, even if the waiting
+// thread is repeatedly interrupted by signals (each of which makes the
+// semaphore wait in RunInThread return EINTR).
+TEST(ThreadTest, CheckInEachTimeoutBoundedUnderEintr) {
+  if (!ShouldRunSignalTest()) {
+    GTEST_SKIP() << "Skipping signal test because preconditions are not met.";
+  }
+
+  // Install a SIGUSR1 handler without SA_RESTART, so that the signal interrupts
+  // the semaphore wait.
+  struct sigaction sa = {};
+  sigemptyset(&sa.sa_mask);
+  sa.sa_handler = &NoOpSignalHandler;
+  struct sigaction prev_sa = {};
+  ASSERT_EQ(sigaction(SIGUSR1, &sa, &prev_sa), 0);
+  absl::Cleanup restore_sa = [&prev_sa] {
+    sigaction(SIGUSR1, &prev_sa, nullptr);
+  };
+
+  sigset_t usr1_mask, prev_mask;
+  ASSERT_EQ(sigemptyset(&usr1_mask), 0);
+  ASSERT_EQ(sigaddset(&usr1_mask, SIGUSR1), 0);
+  ASSERT_EQ(pthread_sigmask(SIG_UNBLOCK, &usr1_mask, &prev_mask), 0);
+  absl::Cleanup restore_mask = [&prev_mask] {
+    pthread_sigmask(SIG_SETMASK, &prev_mask, nullptr);
+  };
+
+  // The target blocks GOOGLE_OBSCURE_SIGNAL, so the in_each function never runs
+  // and Thread_ForEach has to wait for the timeout.
+  SigIgnoreTestThread target;
+  target.Start();
+  absl::Cleanup stop_target = [&target] {
+    target.controller_.Stop();
+    target.Join();
+  };
+  target.controller_.WaitUntilStarted();
+
+  // Interrupt this thread every few milliseconds, much more often than the
+  // timeout, for at most kInterruptDuration.
+  constexpr absl::Duration kInterruptDuration = absl::Seconds(4);
+  const pthread_t waiter = pthread_self();
+  absl::Notification stop_interrupting;
+  ClosureThread interrupter([&] {
+    const absl::Time end = absl::Now() + kInterruptDuration;
+    while (absl::Now() < end &&
+           !stop_interrupting.WaitForNotificationWithTimeout(
+               absl::Milliseconds(5))) {
+      pthread_kill(waiter, SIGUSR1);
+    }
+  });
+  interrupter.SetJoinable(true);
+  interrupter.Start();
+  // Declared last, so it runs first: the interrupter must stop before the
+  // SIGUSR1 handler is restored.
+  absl::Cleanup stop_interrupter = [&] {
+    stop_interrupting.Notify();
+    interrupter.Join();
+  };
+
+  pthread_t target_tid = target.tid();
+  auto match_target = +[](void* arg, const LiveThread* thread) {
+    return pthread_equal(LiveThread_Pthread_TID(thread),
+                         *static_cast<pthread_t*>(arg)) != 0;
+  };
+  const absl::Time start = absl::Now();
+  EXPECT_EQ(Thread_ForEach(match_target, &target_tid, NullFuncInTarget, nullptr,
+                           kPerThreadTimeoutMs),
+            1);
+  const absl::Duration elapsed = absl::Now() - start;
+  std::move(stop_interrupter).Invoke();
+
+  // If every EINTR restarted the full timeout, the wait would only end once the
+  // interrupter stopped.
+  EXPECT_LT(elapsed, kInterruptDuration / 2);
+}
+
 constexpr int kNumNullInEachThreads = 50;
 
 class NullInEachManager {
