@@ -637,7 +637,7 @@ class Tracer {
   // inverse_sampling_probability is the multiplicative inverse of the
   // sampling probability.  This was formerly called "trace_period".
   double inverse_sampling_probability() const {
-    return inverse_sampling_probability_;
+    return inverse_sampling_probability_.load(std::memory_order_relaxed);
   }
 
   // Timestamp accessors.  The Tracer object has three associated
@@ -1268,17 +1268,21 @@ class Tracer {
     span_type_ = span_type;  // see TraceRecord::SpanType
   }
 
-  void set_inverse_sampling_probability(double inverse_sampling_probability) {
-    if (IsNoopSingleton()) return;
-    inverse_sampling_probability_ = inverse_sampling_probability;
-  }
-
   void set_inverse_relative_skeletal_sampling_probability(
       double inverse_relative_sampling_probability,
       TraceContext::SkeletalTracingAccess) {
     if (IsNoopSingleton()) return;
     inverse_relative_skeletal_sampling_probability_ =
         inverse_relative_sampling_probability;
+  }
+
+  // Thread-safe: may be updated on a live Tracer when sampling state changes
+  // after span creation. Uses relaxed atomic semantics, matching `trace_mask_`
+  // and `initiator_id_`.
+  void set_inverse_sampling_probability(double inverse_sampling_probability) {
+    if (IsNoopSingleton()) return;
+    inverse_sampling_probability_.store(inverse_sampling_probability,
+                                        std::memory_order_relaxed);
   }
 
   // tracing_initiator is true if this span initiated tracing (i.e., it turned
@@ -1387,7 +1391,7 @@ class Tracer {
   // was attached to a uniformly sampled trace span.  If not in a sampled
   // context (and if set_inverse_sampling_probability() is not otherwise
   // called) it defaults to 0.0.
-  double inverse_sampling_probability_ = 0.0;
+  std::atomic<double> inverse_sampling_probability_ = 0.0;
 
   // The reciprocal of the *relative* skeletal sampling probability. The actual
   // sampling probability is calculated by multiplying it with the relative

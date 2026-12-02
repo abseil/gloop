@@ -2576,6 +2576,8 @@ cc_test(
         "//gloop:gloop_test_main",
         "//gloop/perftools/tracing:test_only_access",
         "//gloop/perftools/tracing:trace_source_location",
+        "//gloop/thread",
+        "//gloop/thread:thread_options",
         "//gloop/util/functional:from_callback",
         "//gloop/util/functional:to_callback",
         "//gloop/util/refcount:blocking_refcount",

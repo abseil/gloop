@@ -54,6 +54,8 @@
 #include "gloop/base/walltime.h"
 #include "gloop/perftools/tracing/test_only_access.h"
 #include "gloop/perftools/tracing/trace_source_location.h"
+#include "gloop/thread/thread.h"
+#include "gloop/thread/thread_options.h"
 #include "gloop/util/functional/from_callback.h"
 #include "gloop/util/functional/to_callback.h"
 #include "gloop/util/refcount/blocking_refcount.h"
@@ -581,6 +583,41 @@ TEST(Tracer, UnrefNoDeleteRefcountEqualsOneWithUnrefTime) {
 
   returned_tracer.reset();
   EXPECT_TRUE(deleted);
+}
+
+TEST(Tracer, ConcurrentInverseSamplingProbabilityReadWrite) {
+  bool deleted = false;
+  TestTracer tracer(&deleted);
+  tracer.TestSetInverseSamplingProbability(10.0);
+
+  std::atomic<bool> start{false};
+  std::atomic<bool> done{false};
+  std::optional<double> unexpected_value;
+  ClosureThread reader{
+      thread::Options().set_joinable(true),
+      "InverseSamplingProbabilityReader",
+      [&] {
+        while (!start.load(std::memory_order_acquire)) {
+        }
+        do {
+          const double value = tracer.inverse_sampling_probability();
+          if (value != 0.0 && value != 10.0 && value != 12.5) {
+            unexpected_value = value;
+            break;
+          }
+        } while (!done.load(std::memory_order_acquire));
+      },
+  };
+  reader.Start();
+
+  start.store(true, std::memory_order_release);
+  for (int i = 0; i < 10000; ++i) {
+    tracer.TestSetInverseSamplingProbability((i % 2 == 0) ? 0.0 : 12.5);
+  }
+  done.store(true, std::memory_order_release);
+  reader.Join();
+  EXPECT_EQ(unexpected_value, std::nullopt);
+  EXPECT_EQ(tracer.inverse_sampling_probability(), 12.5);
 }
 
 void BM_ElapsedSeconds(benchmark::State& state) {
