@@ -22,6 +22,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 #include "absl/base/optimization.h"
 #include "absl/base/thread_annotations.h"
@@ -108,11 +109,6 @@ int SelectUntil(absl::Clock* clock, absl::Time deadline, const CaseArray& cases,
   sel.picked = internal::Selector::kNonePicked;
   int num_cases = cases.size();
 
-  // If traced, record the possibly blocking wait on the specified event(s)
-  // If we wait for exactly one event then record the event identity as well.
-  perftools::tracing::TraceScopedWait trace_wait(
-      num_cases == 1 ? cases[0].event : nullptr, name);
-
   // Initialize internal representation of passed Cases
   absl::FixedArray<internal::CaseState, 4> case_states(num_cases);
 
@@ -153,11 +149,20 @@ int SelectUntil(absl::Clock* clock, absl::Time deadline, const CaseArray& cases,
     // Do not wait.  Also, no need to Unregister() any cases since
     // we passed enqueue=false to each Handle() above.
     const int picked = ready ? sel.picked : -1;
-    trace_wait.SetBarrierId(picked >= 0 ? cases[picked].event : nullptr);
+    // If traced, record the non-blocking observation of the picked event.
+    if (picked >= 0)
+      perftools::tracing::TraceObserved(cases[picked].event, name);
     return picked;
   }
 
+  // If traced, record a wait only if no case was ready when registered, i.e. we
+  // may block. A case's Handle() may do work on the calling thread (for
+  // example, a stream write that has quota), which must not be recorded as
+  // happening inside the wait. If we wait for exactly one event then record
+  // the event identity as well.
+  std::optional<perftools::tracing::TraceScopedWait> trace_wait;
   if (!ready) {
+    trace_wait.emplace(num_cases == 1 ? cases[0].event : nullptr, name);
     const bool expirable = deadline != absl::InfiniteFuture();
     const bool use_real_time = !clock || clock == &absl::Clock::GetRealClock();
     const bool condvar_block = !expirable || use_real_time;
@@ -189,7 +194,13 @@ int SelectUntil(absl::Clock* clock, absl::Time deadline, const CaseArray& cases,
 
   // sel.picked == num_cases denotes expiry
   const int picked = sel.picked < num_cases ? sel.picked : -1;
-  trace_wait.SetBarrierId(picked >= 0 ? cases[picked].event : nullptr);
+  if (trace_wait.has_value()) {
+    trace_wait->SetBarrierId(picked >= 0 ? cases[picked].event : nullptr);
+  } else if (picked >= 0) {
+    // A case was ready without blocking. Select only learns of the pick after
+    // Handle() returns, so this follows any work Handle() did for the case.
+    perftools::tracing::TraceObserved(cases[picked].event, name);
+  }
   return picked;
 }
 
