@@ -48,9 +48,11 @@
 #endif  // defined(BASE_PROCESS_STATE_USE_SYS_RESOURCE_H)
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
