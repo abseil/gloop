@@ -425,6 +425,13 @@ static void ForgetModuleRunning(absl::string_view name)
   module_running->erase(name);
 }
 
+// Initializers defined in Rust cause CFI false positives.
+// TODO: Remove once Rust emits CFI metadata.
+ABSL_ATTRIBUTE_NO_SANITIZE_CFI static void InvokeInitializer(
+    GoogleInitializer::Initializer fn) {
+  (*fn)();
+}
+
 void GoogleInitializer::TypeData::RunIfNecessary(GoogleInitializer* init) {
   absl::string_view name = init->name_;
   absl::string_view type = init->type_;
@@ -470,7 +477,7 @@ void GoogleInitializer::TypeData::RunIfNecessary(GoogleInitializer* init) {
     // other thread can jump-in until we fully unwind the
     // initializer running recursion.
     table_lock.unlock();
-    (*init->function_)();
+    InvokeInitializer(init->function_);
     table_lock.lock();
 
     if (type == "module") {
