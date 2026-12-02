@@ -25,6 +25,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -44,6 +45,7 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "absl/types/source_location.h"
+#include "absl/types/span.h"
 #include "benchmark/benchmark.h"
 #include "gloop/base/callback.h"
 #include "gloop/base/context.h"
@@ -618,6 +620,63 @@ TEST(Tracer, ConcurrentInverseSamplingProbabilityReadWrite) {
   reader.Join();
   EXPECT_EQ(unexpected_value, std::nullopt);
   EXPECT_EQ(tracer.inverse_sampling_probability(), 12.5);
+}
+
+TEST(Tracer, AddLazyAnnotationDefaultDoesNotInvokeBodyWriter) {
+  TestTracer tracer;
+  bool invoked = false;
+  tracer.AddLazyAnnotation(
+      {.full_body_size = 64, .min_body_size = 16, .channel = TEST_CHANNEL_TEXT},
+      [&](absl::Span<char>) {
+        invoked = true;
+        return false;
+      });
+  EXPECT_FALSE(invoked);
+}
+
+TEST(Tracer, AddLazyAnnotationDispatchesToWriteLazyAnnotationImpl) {
+  NiceMock<base::MockTracer> tracer;
+  bool truncated = false;
+  std::string written_body;
+  Tracer::LazyAnnotationOptions captured_options;
+  EXPECT_CALL(tracer, WriteLazyAnnotationImpl(_, _))
+      .WillOnce([&](Tracer::LazyAnnotationOptions options,
+                    Tracer::LazyAnnotationBodyWriter body_writer) {
+        captured_options = options;
+        std::string buffer(24, '\0');
+        truncated = body_writer(absl::Span<char>(buffer.data(), buffer.size()));
+        written_body = buffer.substr(0, buffer.find('\0'));
+      });
+
+  tracer.AddLazyAnnotation({.full_body_size = 64,
+                            .min_body_size = 16,
+                            .channel = TEST_CHANNEL_VERBOSE},
+                           [&](absl::Span<char> body) {
+                             constexpr absl::string_view kPayload = "hello";
+                             std::copy_n(kPayload.begin(), kPayload.size(),
+                                         body.begin());
+                             return body.size() < 64;
+                           });
+
+  EXPECT_THAT(captured_options.full_body_size, Eq(64));
+  EXPECT_THAT(captured_options.min_body_size, Eq(16));
+  EXPECT_THAT(captured_options.channel, Eq(TEST_CHANNEL_VERBOSE));
+  EXPECT_TRUE(truncated);
+  EXPECT_THAT(written_body, Eq("hello"));
+}
+
+TEST(Tracer, AddLazyAnnotationDiesOnInvertedRangeInDebug) {
+  TestTracer tracer;
+  bool body_writer_invoked = false;
+  EXPECT_DEBUG_DEATH(tracer.AddLazyAnnotation({.full_body_size = 15,
+                                               .min_body_size = 16,
+                                               .channel = TEST_CHANNEL_VERBOSE},
+                                              [&](absl::Span<char>) {
+                                                body_writer_invoked = true;
+                                                return false;
+                                              }),
+                     "full_body_size must be at least min_body_size");
+  EXPECT_FALSE(body_writer_invoked);
 }
 
 void BM_ElapsedSeconds(benchmark::State& state) {
