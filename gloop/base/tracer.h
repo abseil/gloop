@@ -90,6 +90,7 @@
 #include "absl/base/macros.h"
 #include "absl/flags/declare.h"
 #include "absl/flags/flag.h"  // IWYU pragma: keep
+#include "absl/functional/function_ref.h"
 #include "absl/memory/memory.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_format.h"
@@ -97,6 +98,7 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "absl/types/source_location.h"
+#include "absl/types/span.h"
 #include "gloop/base/port.h"
 #include "gloop/base/reference_tracker.h"  // IWYU pragma: keep
 #include "gloop/base/time/time_unix_nanos.h"
@@ -520,6 +522,36 @@ class Tracer {
   void PrintString(absl::string_view s, absl::SourceLocation location =
                                             absl::SourceLocation::current()) {
     text().PrintString(s, location);
+  }
+
+  // Options for `AddLazyAnnotation()`.
+  struct LazyAnnotationOptions {
+    size_t full_body_size = 0;
+    size_t min_body_size = 0;
+    perftools::tracing::channels::ChannelID channel =
+        ::base::ChannelIDValues::TEXT_CHANNEL;
+  };
+
+  // Callback invoked synchronously during `AddLazyAnnotation()` (and never
+  // retained) to serialize a lazy annotation body into the provided
+  // `absl::Span<char>`. Returns `true` if content was truncated to fit the
+  // span, or `false` otherwise.
+  using LazyAnnotationBodyWriter = absl::FunctionRef<bool(absl::Span<char>)>;
+
+  // Records a deferred annotation on `options.channel`.
+  //
+  // Requires that `options.full_body_size >= options.min_body_size`.
+  // `full_body_size` is the untruncated body size in bytes and `min_body_size`
+  // is the minimum body size required to write the annotation. Supporting
+  // tracers reserve a body span in `[min_body_size, full_body_size]` and
+  // invoke `body_writer` synchronously to populate it (`body_writer` is never
+  // retained); tracers that do not store deferred annotations ignore the call
+  // without invoking `body_writer`.
+  void AddLazyAnnotation(LazyAnnotationOptions options,
+                         LazyAnnotationBodyWriter body_writer) {
+    ABSL_RAW_DCHECK(options.full_body_size >= options.min_body_size,
+                    "full_body_size must be at least min_body_size");
+    WriteLazyAnnotationImpl(options, body_writer);
   }
 
   using BaseChannelIDValues = ::base::ChannelIDValues;
@@ -1376,6 +1408,16 @@ class Tracer {
   // time has been set. Returns a unique_ptr to the tracer if it is ready
   // to be deallocated.
   ABSL_ATTRIBUTE_COLD std::unique_ptr<Tracer> UnrefSlow();
+
+  // Hook for `AddLazyAnnotation()`. Implementations that store deferred
+  // annotations (requiring that `options.full_body_size >=
+  // options.min_body_size`) reserve a body span in
+  // `[options.min_body_size, options.full_body_size]` (dropping the annotation
+  // if `options.min_body_size` cannot fit), invoke `body_writer` synchronously
+  // on that span without retaining it, and record whether truncation occurred.
+  // The default implementation is a no-op.
+  virtual void WriteLazyAnnotationImpl(LazyAnnotationOptions options,
+                                       LazyAnnotationBodyWriter body_writer) {}
 
   // Attributes of this trace span.
   uint64_t span_id_ = 0;
