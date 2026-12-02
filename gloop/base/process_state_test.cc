@@ -60,15 +60,15 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
-using testing::AllOf;
-using testing::Conditional;
-using testing::ContainsRegex;
-using testing::HasSubstr;
-using testing::Not;
-
 namespace thread::internal {
 size_t MinValidStackSizeWithTlsAndSanitizers(size_t, size_t*);
 }  // namespace thread::internal
+
+using ::testing::AllOf;
+using ::testing::Conditional;
+using ::testing::ContainsRegex;
+using ::testing::HasSubstr;
+using ::testing::Not;
 using ::thread::internal::MinValidStackSizeWithTlsAndSanitizers;
 
 TEST(ProcessState, GetKernelVersionString) {
@@ -297,25 +297,19 @@ TEST(process_state, GetRequiredAlternateSignalStackSize) {
 // This enum duplicated from process_state.cc.
 enum IsSafeType { kUnsafe, kSafe };
 
-namespace base {
-namespace internal {
+namespace base::internal {
 extern void ExecuteFailureCallbacks(int, siginfo_t*, void*, IsSafeType);
 extern void ExecuteFailure(int, void*, IsSafeType);
 extern void ExecuteFailureClosures(int, IsSafeType);
 extern void ExecuteCrashDataCallback(int signo, siginfo_t* si, void* uc,
                                      int cpu);
-}  // namespace internal
-}  // namespace base
+}  // namespace base::internal
 
-namespace crash_analysis {
-namespace reporting {
-namespace remote_coredumper {
+namespace crash_analysis::reporting::remote_coredumper {
 class SetUpHook;
-}  // namespace remote_coredumper
-}  // namespace reporting
-}  // namespace crash_analysis
+}  // namespace crash_analysis::reporting::remote_coredumper
 
-using crash_analysis::reporting::remote_coredumper::SetUpHook;
+using ::crash_analysis::reporting::remote_coredumper::SetUpHook;
 
 class FailureSignalHandlers : public testing::Test {
  public:
@@ -664,8 +658,8 @@ TEST(StackTraceDeathTest, ProtectionKeyViolationDiagnosed) {
   pkey_free(pkey);
 }
 
-class InvokeDebuggerWithCommandLongTokensTest
-    : public ::testing::TestWithParam<const char*> {};
+using InvokeDebuggerWithCommandLongTokensTest =
+    ::testing::TestWithParam<const char*>;
 
 TEST_P(InvokeDebuggerWithCommandLongTokensTest, ExpansionOverflow) {
   // A long command that, when expanded, exceeds the 1024 byte buffer
@@ -721,7 +715,7 @@ struct SigsegvGpfCase {
   bool expect_gpf;
 };
 
-class SigsegvGpfDeathTest : public ::testing::TestWithParam<SigsegvGpfCase> {};
+using SigsegvGpfDeathTest = ::testing::TestWithParam<SigsegvGpfCase>;
 
 TEST_P(SigsegvGpfDeathTest, ReportsGpfOnlyForSiKernel) {
   const SigsegvGpfCase param = GetParam();
