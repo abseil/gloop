@@ -20,8 +20,13 @@
 
 #include "gloop/util/gtl/flat_internal.h"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <functional>
+#include <list>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -201,6 +206,108 @@ TEST(FlatInternalTest, DefaultStringLess) {
   EXPECT_FALSE(less(std::string("abc"), absl::Cord("abc")));
   EXPECT_FALSE(less(std::string("abcdef"), absl::Cord("abc")));
   EXPECT_FALSE(less(std::string("def"), absl::Cord("abc")));
+}
+
+TEST(FlatInternalTest, OrderedBinarySearchBoundaries) {
+  std::vector<int> sizes;
+  for (int n = 0; n <= 33; ++n) sizes.push_back(n);
+  for (int n : {63, 64, 65, 127, 128, 129, 255, 256, 257}) sizes.push_back(n);
+
+  for (int n : sizes) {
+    std::vector<int> asc;
+    asc.reserve(n);
+    for (int i = 0; i < n; ++i) asc.push_back(i * 2 + 1);
+    for (int q = 0; q <= n * 2 + 1; ++q) {
+      auto exp_lb = std::lower_bound(asc.begin(), asc.end(), q, std::less<>{});
+      auto exp_ub = std::upper_bound(asc.begin(), asc.end(), q, std::less<>{});
+      auto exp_find =
+          (exp_lb != asc.end() && *exp_lb == q) ? exp_lb : asc.end();
+      EXPECT_EQ(ordered_lower_bound(asc.begin(), asc.end(), q, std::less<>{}),
+                exp_lb);
+      EXPECT_EQ(ordered_upper_bound(asc.begin(), asc.end(), q, std::less<>{}),
+                exp_ub);
+      EXPECT_EQ(ordered_find_unique(asc.begin(), asc.end(), q, std::less<>{}),
+                exp_find);
+      EXPECT_EQ(ordered_find(asc.begin(), asc.end(), q, std::less<>{}),
+                exp_find);
+    }
+    std::vector<int> desc(asc.rbegin(), asc.rend());
+    for (int q = 0; q <= n * 2 + 1; ++q) {
+      auto exp_lb =
+          std::lower_bound(desc.begin(), desc.end(), q, std::greater<>{});
+      auto exp_ub =
+          std::upper_bound(desc.begin(), desc.end(), q, std::greater<>{});
+      auto exp_find =
+          (exp_lb != desc.end() && *exp_lb == q) ? exp_lb : desc.end();
+      EXPECT_EQ(
+          ordered_lower_bound(desc.begin(), desc.end(), q, std::greater<>{}),
+          exp_lb);
+      EXPECT_EQ(
+          ordered_upper_bound(desc.begin(), desc.end(), q, std::greater<>{}),
+          exp_ub);
+      EXPECT_EQ(
+          ordered_find_unique(desc.begin(), desc.end(), q, std::greater<>{}),
+          exp_find);
+    }
+  }
+
+  // Duplicates, value_compare pairs, non-random-access fallback, and constexpr.
+  const std::vector<int> dups = {1, 2, 2, 2, 5, 5, 9};
+  for (int q = 0; q <= 10; ++q) {
+    auto exp_lb = std::lower_bound(dups.begin(), dups.end(), q, std::less<>{});
+    auto exp_ub = std::upper_bound(dups.begin(), dups.end(), q, std::less<>{});
+    EXPECT_EQ(ordered_lower_bound(dups.begin(), dups.end(), q, std::less<>{}),
+              exp_lb);
+    EXPECT_EQ(ordered_upper_bound(dups.begin(), dups.end(), q, std::less<>{}),
+              exp_ub);
+    auto exp_find =
+        (exp_lb != dups.end() && *exp_lb == q) ? exp_lb : dups.end();
+    EXPECT_EQ(ordered_find(dups.begin(), dups.end(), q, std::less<>{}),
+              exp_find);
+  }
+  const std::vector<std::pair<int, int>> pairs = {{1, 10}, {3, 30}, {5, 50}};
+  value_compare<std::less<int>> vcmp;
+  EXPECT_EQ(ordered_lower_bound(pairs.begin(), pairs.end(),
+                                std::pair<int, int>{3, 0}, vcmp),
+            pairs.begin() + 1);
+  EXPECT_EQ(ordered_upper_bound(pairs.begin(), pairs.end(),
+                                std::pair<int, int>{3, 0}, vcmp),
+            pairs.begin() + 2);
+  const std::list<int> lst = {1, 3, 5, 7, 9};
+  for (int q = 0; q <= 10; ++q) {
+    EXPECT_EQ(ordered_lower_bound(lst.begin(), lst.end(), q, std::less<>{}),
+              std::lower_bound(lst.begin(), lst.end(), q, std::less<>{}));
+    EXPECT_EQ(ordered_upper_bound(lst.begin(), lst.end(), q, std::less<>{}),
+              std::upper_bound(lst.begin(), lst.end(), q, std::less<>{}));
+  }
+  constexpr std::array<int, 5> kArr = {2, 4, 6, 8, 10};
+  static_assert(ordered_find_unique(kArr.begin(), kArr.end(), 6,
+                                    std::less<>{}) == kArr.begin() + 2);
+  static_assert(ordered_find_unique(kArr.begin(), kArr.end(), 7,
+                                    std::less<>{}) == kArr.end());
+}
+
+TEST(FlatInternalTest, OrderedThreeWayStringSearchEdgeCases) {
+  const std::vector<std::string> empty;
+  EXPECT_EQ(
+      ordered_find_unique(empty.begin(), empty.end(), "abc", std::less<>{}),
+      empty.end());
+  const std::vector<std::string> strs = {
+      "", "a", std::string("a\0b", 3), std::string("a\0c", 3), "aa", "b"};
+  for (size_t i = 0; i < strs.size(); ++i) {
+    EXPECT_EQ(
+        ordered_find_unique(strs.begin(), strs.end(), strs[i], std::less<>{}),
+        strs.begin() + i);
+    EXPECT_EQ(ordered_find_unique(strs.begin(), strs.end(),
+                                  std::string_view(strs[i]), std::less<>{}),
+              strs.begin() + i);
+  }
+  EXPECT_EQ(ordered_find_unique(strs.begin(), strs.end(), "a", std::less<>{}),
+            strs.begin() + 1);
+  EXPECT_EQ(ordered_find_unique(strs.begin(), strs.end(), "ab", std::less<>{}),
+            strs.end());
+  EXPECT_EQ(ordered_find_unique(strs.begin(), strs.end(), "z", std::less<>{}),
+            strs.end());
 }
 
 }  // namespace

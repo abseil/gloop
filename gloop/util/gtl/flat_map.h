@@ -373,7 +373,8 @@ class flat_map : public internal_flat::FlatContainersMaybeExportData<
   // map operations:
   template <typename K = key_type>
   constexpr iterator find(const key_arg<K>& k) {
-    return internal_flat::ordered_find(keys_begin(), keys_end(), k, key_comp())
+    return internal_flat::ordered_find_unique(keys_begin(), keys_end(), k,
+                                              key_comp())
         .base();
   }
   template <typename K = key_type>
@@ -398,7 +399,9 @@ class flat_map : public internal_flat::FlatContainersMaybeExportData<
   }
   template <typename K = key_type>
   constexpr iterator lower_bound(const key_arg<K>& k) {
-    return std::lower_bound(keys_begin(), keys_end(), k, key_comp()).base();
+    return internal_flat::ordered_lower_bound(keys_begin(), keys_end(), k,
+                                              key_comp())
+        .base();
   }
 
   template <typename K = key_type>
@@ -407,7 +410,9 @@ class flat_map : public internal_flat::FlatContainersMaybeExportData<
   }
   template <typename K = key_type>
   constexpr iterator upper_bound(const key_arg<K>& k) {
-    return std::upper_bound(keys_begin(), keys_end(), k, key_comp()).base();
+    return internal_flat::ordered_upper_bound(keys_begin(), keys_end(), k,
+                                              key_comp())
+        .base();
   }
 
   template <typename K = key_type>

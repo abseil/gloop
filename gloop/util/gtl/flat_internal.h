@@ -292,6 +292,165 @@ size_t container_erase_if(Rep* rep, Predicate pred) {
   }
 }
 
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_unpredictable)
+#define GTL_INTERNAL_FLAT_HAS_UNPREDICTABLE 1
+#endif
+#endif
+
+template <typename Iterator>
+inline constexpr bool kIsRandomAccessIterator = std::is_base_of_v<
+    std::random_access_iterator_tag,
+    typename std::iterator_traits<Iterator>::iterator_category>;
+template <typename T>
+inline constexpr bool kIsCheapScalar =
+    std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_pointer_v<T>;
+template <typename Cmp>
+struct IsStandardScalarOrder : std::false_type {};
+template <typename T>
+struct IsStandardScalarOrder<std::less<T>>
+    : std::bool_constant<std::is_same_v<T, void> || kIsCheapScalar<T>> {};
+template <typename T>
+struct IsStandardScalarOrder<std::greater<T>>
+    : std::bool_constant<std::is_same_v<T, void> || kIsCheapScalar<T>> {};
+template <typename Compare>
+struct value_compare;
+template <typename T, typename = void>
+struct HasFirstMember : std::false_type {};
+template <typename T>
+struct HasFirstMember<T, std::void_t<decltype(std::declval<const T&>().first)>>
+    : std::true_type {};
+template <typename Cmp>
+struct UnwrapValueCompare {
+  static constexpr bool kIsValueCompare = false;
+  using type = Cmp;
+};
+template <typename Cmp>
+struct UnwrapValueCompare<value_compare<Cmp>> {
+  static constexpr bool kIsValueCompare = true;
+  using type = Cmp;
+};
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr bool UseBranchlessBinarySearch() {
+  if constexpr (!kIsRandomAccessIterator<Iterator>) return false;
+  using Elem =
+      std::remove_cvref_t<typename std::iterator_traits<Iterator>::reference>;
+  using Val = std::remove_cv_t<V>;
+  if constexpr (UnwrapValueCompare<Cmp>::kIsValueCompare) {
+    if constexpr (HasFirstMember<Elem>::value && HasFirstMember<Val>::value) {
+      using EKey = std::remove_cvref_t<decltype(std::declval<Elem>().first)>;
+      using VKey = std::remove_cvref_t<decltype(std::declval<Val>().first)>;
+      return IsStandardScalarOrder<
+                 typename UnwrapValueCompare<Cmp>::type>::value &&
+             kIsCheapScalar<EKey> && kIsCheapScalar<VKey>;
+    }
+    return false;
+  } else {
+    return IsStandardScalarOrder<Cmp>::value && kIsCheapScalar<Elem> &&
+           kIsCheapScalar<Val>;
+  }
+}
+
+template <typename T>
+inline constexpr bool kIsStringViewKey =
+    std::is_same_v<T, std::string> || std::is_same_v<T, absl::string_view>;
+template <typename T>
+inline constexpr bool kIsStringViewQuery =
+    kIsStringViewKey<T> || std::is_same_v<std::decay_t<T>, const char*> ||
+    std::is_same_v<std::decay_t<T>, char*>;
+template <typename Cmp>
+inline constexpr bool kIsStdLessString =
+    std::is_same_v<Cmp, std::less<void>> ||
+    std::is_same_v<Cmp, std::less<std::string>> ||
+    std::is_same_v<Cmp, std::less<absl::string_view>>;
+template <typename Iterator, typename V, typename Cmp>
+inline constexpr bool kUseThreeWayStringSearch =
+    kIsRandomAccessIterator<Iterator> && kIsStdLessString<Cmp> &&
+    kIsStringViewKey<std::remove_cvref_t<
+        typename std::iterator_traits<Iterator>::reference>> &&
+    kIsStringViewQuery<std::remove_cv_t<V>>;
+
+// Branchless length-independent binary search for cheap scalar comparisons on
+// random-access iterators (supports C++20 constexpr evaluation).
+template <typename Iterator, typename Pred>
+constexpr Iterator ordered_binary_search_impl(Iterator first, Iterator last,
+                                              Pred pred) {
+  using diff_t = typename std::iterator_traits<Iterator>::difference_type;
+  using usize_t = std::make_unsigned_t<diff_t>;
+  usize_t len = static_cast<usize_t>(last - first);
+  if (len == 0) return first;
+  while (len > 1) {
+    const usize_t half = len >> 1;
+    Iterator mid = first;
+    mid += static_cast<diff_t>(half);
+#ifdef GTL_INTERNAL_FLAT_HAS_UNPREDICTABLE
+    if (!std::is_constant_evaluated() ? __builtin_unpredictable(pred(*mid))
+                                      : pred(*mid)) {
+      first = mid;
+    }
+#else
+    if (pred(*mid)) first = mid;
+#endif
+    len -= half;
+  }
+  if (pred(*first)) ++first;
+  return first;
+}
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator ordered_lower_bound(Iterator first, Iterator last,
+                                       const V& v, const Cmp& cmp) {
+  if constexpr (UseBranchlessBinarySearch<Iterator, V, Cmp>()) {
+    return ordered_binary_search_impl(
+        first, last, [&](const auto& elem) { return cmp(elem, v); });
+  }
+  return std::lower_bound(first, last, v, cmp);
+}
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator ordered_upper_bound(Iterator first, Iterator last,
+                                       const V& v, const Cmp& cmp) {
+  if constexpr (UseBranchlessBinarySearch<Iterator, V, Cmp>()) {
+    return ordered_binary_search_impl(
+        first, last, [&](const auto& elem) { return !cmp(v, elem); });
+  }
+  return std::upper_bound(first, last, v, cmp);
+}
+
+// Early-exit 3-way binary search for unique string-keyed flat containers,
+// avoiding the trailing memcmp and hoisting target strlen out of the loop.
+template <typename Iterator, typename V>
+constexpr Iterator three_way_string_find(Iterator begin, Iterator end,
+                                         const V& v) {
+  const absl::string_view target(v);
+  auto lo = begin, hi = end;
+  while (lo < hi) {
+    auto mid = lo;
+    mid += (hi - lo) >> 1;
+    const int c = absl::string_view(*mid).compare(target);
+    if (c < 0) {
+      lo = ++mid;
+    } else if (c > 0) {
+      hi = mid;
+    } else {
+      return mid;
+    }
+  }
+  return end;
+}
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator ordered_find_unique(Iterator begin, Iterator end, const V& v,
+                                       const Cmp& cmp) {
+  if constexpr (kUseThreeWayStringSearch<Iterator, V, Cmp>) {
+    return three_way_string_find(begin, end, v);
+  } else {
+    auto it = ordered_lower_bound(begin, end, v, cmp);
+    return (it == end || cmp(v, *it)) ? end : it;
+  }
+}
+
 // Implementation of insert() variants. Note: since these methods are heavily
 // templated, we keep their names different to avoid any ambiguity.
 
@@ -529,10 +688,8 @@ typename Rep::size_type erase(Rep* rep,
 template <typename Iterator, typename V, typename Cmp>
 constexpr Iterator ordered_find(Iterator begin, Iterator end, const V& v,
                                 Cmp cmp) {
-  auto it = std::lower_bound(begin, end, v, cmp);
-  if (it == end) return it;
-  if (cmp(v, *it)) return end;
-  return it;
+  auto it = ordered_lower_bound(begin, end, v, cmp);
+  return (it == end || cmp(v, *it)) ? end : it;
 }
 
 // Value comparator for flat_map. Inherits from Compare for Empty Base Class
@@ -708,6 +865,8 @@ constexpr std::array<std::pair<const K, V>, N> MakeKeysConst(
     std::array<std::pair<K, V>, N> a) {
   return MakeKeysConstInternal(std::move(a), std::make_index_sequence<N>{});
 }
+
+#undef GTL_INTERNAL_FLAT_HAS_UNPREDICTABLE
 
 }  // namespace internal_flat
 }  // namespace gtl

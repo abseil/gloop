@@ -254,7 +254,7 @@ class flat_set : public internal_flat::FlatContainersMaybeExportData<
   // set operations:
   template <typename K = key_type>
   constexpr const_iterator find(const key_arg<K>& v) const {
-    return internal_flat::ordered_find(begin(), end(), v, key_comp());
+    return internal_flat::ordered_find_unique(begin(), end(), v, key_comp());
   }
 
   template <typename K = key_type>
@@ -269,12 +269,14 @@ class flat_set : public internal_flat::FlatContainersMaybeExportData<
 
   template <typename K = key_type>
   constexpr const_iterator lower_bound(const key_arg<K>& v) const {
-    return std::lower_bound(rep().begin(), rep().end(), v, key_comp());
+    return internal_flat::ordered_lower_bound(rep().begin(), rep().end(), v,
+                                              key_comp());
   }
 
   template <typename K = key_type>
   constexpr const_iterator upper_bound(const key_arg<K>& v) const {
-    return std::upper_bound(rep().begin(), rep().end(), v, key_comp());
+    return internal_flat::ordered_upper_bound(rep().begin(), rep().end(), v,
+                                              key_comp());
   }
 
   template <typename K = key_type>
