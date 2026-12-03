@@ -184,7 +184,13 @@ std::optional<double> TraceContext::inverse_sampling_probability() const {
   if (!is_traced_or_speculatively_traced() || tracer_ == nullptr) {
     return std::nullopt;
   }
-  return get_raw_tracer()->inverse_sampling_probability();
+  // `base::Tracer::inverse_sampling_probability_` is `0.0` when unset and
+  // finite `>= 1.0` when set.
+  const double isp = get_raw_tracer()->inverse_sampling_probability();
+  if (isp >= 1.0) {
+    return isp;
+  }
+  return std::nullopt;
 }
 
 void TraceContext::ReplaceTracer(base::Tracer* tracer) {

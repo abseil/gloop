@@ -78,6 +78,7 @@
 #include <stddef.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -1281,8 +1282,14 @@ class Tracer {
   // and `initiator_id_`.
   void set_inverse_sampling_probability(double inverse_sampling_probability) {
     if (IsNoopSingleton()) return;
-    inverse_sampling_probability_.store(inverse_sampling_probability,
-                                        std::memory_order_relaxed);
+    const bool is_valid = std::isfinite(inverse_sampling_probability) &&
+                          inverse_sampling_probability >= 1.0;
+    ABSL_RAW_DCHECK(
+        inverse_sampling_probability == 0.0 || is_valid,
+        "inverse_sampling_probability must be 0.0 (unset) or finite >= 1.0");
+    inverse_sampling_probability_.store(
+        is_valid ? inverse_sampling_probability : 0.0,
+        std::memory_order_relaxed);
   }
 
   // tracing_initiator is true if this span initiated tracing (i.e., it turned
