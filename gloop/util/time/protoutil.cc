@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -70,9 +71,10 @@ absl::Status Validate(const google::protobuf::Timestamp& t) {
 
 absl::StatusOr<google::protobuf::Duration> EncodeGoogleApiProto(
     absl::Duration d) {
-  google::protobuf::Duration proto;
-  absl::Status status = EncodeGoogleApiProto(d, &proto);
-  if (!status.ok()) return status;
+  absl::StatusOr<google::protobuf::Duration> proto(std::in_place);
+  if (absl::Status status = EncodeGoogleApiProto(d, &*proto); !status.ok()) {
+    proto = std::move(status);
+  }
   return proto;
 }
 
@@ -87,9 +89,10 @@ absl::Status EncodeGoogleApiProto(absl::Duration d,
 }
 
 absl::StatusOr<google::protobuf::Timestamp> EncodeGoogleApiProto(absl::Time t) {
-  google::protobuf::Timestamp proto;
-  absl::Status status = EncodeGoogleApiProto(t, &proto);
-  if (!status.ok()) return status;
+  absl::StatusOr<google::protobuf::Timestamp> proto(std::in_place);
+  if (absl::Status status = EncodeGoogleApiProto(t, &*proto); !status.ok()) {
+    proto = std::move(status);
+  }
   return proto;
 }
 
