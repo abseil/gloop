@@ -284,6 +284,39 @@ TEST_F(SubProcessTest, NoFileHandles) {
   EXPECT_GE(outcount_, 0) << "Exit callback didn't happen.";
 }
 
+// Verify that SetInheritHigherFDs() works, but doesn't leak fds
+// which SubProcess itself creates into the child.
+TEST_F(SubProcessTest, InheritOnlyExpectedFDs) {
+  int high_fd;
+  PCHECK((high_fd = fcntl(0, F_DUPFD, 999)) >= 999);
+  SubProcess sp;
+  sp.SetInheritHigherFDs(true);
+  sp.SetCommand({"ls", "-U", "/proc/self/fd"});
+  sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp.Start();
+  std::string stdout;
+  int status = sp.Communicate(&stdout);
+  EXPECT_EQ(status, 0);
+  EXPECT_EQ(stdout, absl::StrCat("0\n1\n2\n3\n", high_fd, "\n"));
+  PCHECK(close(high_fd) != -1);
+}
+
+TEST_F(SubProcessTest, InheritStandardStreamsAndNothingElse) {
+  // This covers an edge case in CloseNonchannelFileDescriptors() where there is
+  // a higher FD than the parent-to-child communication FD that must be closed.
+  int high_fd;
+  PCHECK((high_fd = fcntl(0, F_DUPFD, 999)) >= 999);
+  SubProcess sp;
+  sp.SetCommand({"ls", "-U", "/proc/self/fd"});
+  sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp.Start();
+  std::string stdout;
+  int status = sp.Communicate(&stdout);
+  EXPECT_EQ(status, 0);
+  EXPECT_EQ(stdout, "0\n1\n2\n3\n");
+  PCHECK(close(high_fd) != -1);
+}
+
 TEST_F(SubProcessTest, Pipe) {
   SubProcess sp1, sp2;
   sp1.SetChannelAction(CHAN_STDIN, ACTION_PIPE);
@@ -1008,6 +1041,104 @@ TEST_F(SubProcessTest, Umask) {
   }
 }
 
+TEST_F(SubProcessTest, Wrappers) {
+  std::string output;
+  std::string error;
+  int status;
+
+  // Success, no output
+  CHECK_EQ(SubProcess::GetStatusOutput("true", &output), 0);
+  CHECK_EQ(output, "");
+
+  // Failure, no output
+  CHECK_NE((status = SubProcess::GetStatusOutput("false", &output)), -1);
+  CHECK(WIFEXITED(status));
+  CHECK_EQ(WEXITSTATUS(status), 1);
+  CHECK_EQ(output, "");
+
+  // Success, immediate output
+  CHECK_EQ(SubProcess::GetStatusOutput("echo Foo", &output), 0);
+  CHECK_EQ(output, "Foo\n");
+  output.clear();
+
+  // Success, delayed output
+  CHECK_EQ(SubProcess::GetStatusOutput("sleep 5s; echo Bar", &output), 0);
+  CHECK_EQ(output, "Bar\n");
+  output.clear();
+
+  // Failure, output
+  status = SubProcess::GetStatusOutput("echo Foo; exit 42", &output);
+  CHECK_NE(status, -1);
+  CHECK(WIFEXITED(status));
+  CHECK_EQ(WEXITSTATUS(status), 42);
+  CHECK_EQ(output, "Foo\n");
+  output.clear();
+
+  // Signalled
+  status = SubProcess::GetStatusOutput("kill -15 $$", &output);
+  CHECK_NE(status, -1);
+  CHECK(WIFSIGNALED(status));
+  CHECK_EQ(WTERMSIG(status), 15);
+  CHECK_EQ(output, "");
+
+  CHECK_EQ(SubProcess::System("true"), 0);
+
+  status = SubProcess::System("false");
+  CHECK_NE(status, -1);
+  CHECK(WIFEXITED(status));
+  CHECK_EQ(WEXITSTATUS(status), 1);
+
+  status = SubProcess::System("exit 42");
+  CHECK_NE(status, -1);
+  CHECK(WIFEXITED(status));
+  CHECK_EQ(WEXITSTATUS(status), 42);
+
+  status = SubProcess::System("kill -9 $$");
+  CHECK_NE(status, -1);
+  CHECK(WIFSIGNALED(status));
+  CHECK_EQ(WTERMSIG(status), 9);
+
+  // Success, immediate std output
+  CHECK_EQ(SubProcess::GetStatusOutput("echo Foo", &output, &error), 0);
+  CHECK_EQ(output, "Foo\n");
+  CHECK_EQ(error, "");
+  output.clear();
+  error.clear();
+
+  // Error, immediate std error
+  CHECK_NE(SubProcess::GetStatusOutput("cat unkownfilewithdoesnotexit", &output,
+                                       &error),
+           0);
+  CHECK_EQ(output, "");
+  CHECK_NE(error, "");
+  output.clear();
+  error.clear();
+
+  // Error, immediate std output and error
+  CHECK_NE(
+      SubProcess::GetStatusOutput("echo Foo; cat unkownfile", &output, &error),
+      0);
+  CHECK_EQ(output, "Foo\n");
+  CHECK_NE(error, "");
+  output.clear();
+  error.clear();
+
+  // Stdout and stderr is separated into two strings.
+  CHECK_EQ(
+      SubProcess::GetStatusOutput("echo foo; echo bar >&2", &output, &error),
+      0);
+  CHECK_EQ(output, "foo\n");
+  CHECK_EQ(error, "bar\n");
+  output.clear();
+  error.clear();
+
+  // Stdout and stderr are mixed together.
+  CHECK_EQ(SubProcess::GetStatusOutput("echo foo; echo bar >&2", &output), 0);
+  CHECK_EQ(output, "foo\nbar\n");
+  output.clear();
+  error.clear();
+}
+
 TEST_F(SubProcessTest, GetArgv) {
   // Test SetProgram with GetArgv.
   SubProcess sp1;
@@ -1362,6 +1493,126 @@ TEST_F(SubProcessTest, NoShellInjection) {
   CHECK_EQ(sp.exit_status(), 0);
 }
 
+TEST_F(SubProcessTest, Communicate) {
+  SubProcess sp;
+  std::string input;
+  std::string output;
+  std::string error;
+  const size_t input_length = 1024 * 1024 * 16;
+  int status;
+  input.reserve(input_length);
+  for (size_t i = 0; i < 1024 * 1024; i++) {
+    input.append("rstlneasdfghjkl;");
+  }
+  CHECK_EQ(input_length, input.size());
+  sp.SetCommand({"cat"});
+  sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp.SetChannelAction(CHAN_STDERR, ACTION_PIPE);
+  sp.SetChannelAction(CHAN_STDIN, ACTION_PIPE);
+  sp.Start();
+  status = sp.Communicate(input, &output, &error);
+  CHECK_EQ(input_length, input.size());
+  CHECK_EQ(status, 0);
+  CHECK_EQ(input, output);
+  CHECK_EQ(std::string(""), error);
+}
+
+class CommunicateTest : public testing::Test {
+ protected:
+  std::unique_ptr<SubProcess> sp;
+  bool input_done;
+  static const char input[];
+  static constexpr int kInputReps = 1000;  // 16k total
+
+  void SetUp() override {
+    input_done = false;
+    sp = std::make_unique<SubProcess>();
+  }
+
+ public:
+  void WriteInput() {
+    int fd = sp->GetFD(CHAN_STDIN);
+    int len = strlen(input);
+    for (int i = 0; i < kInputReps; ++i) {
+      PCHECK(Write(fd, input, len) != -1);
+    }
+    input_done = true;
+    CHECK(sp->running())
+        << "the process should not terminate until stdin is closed";
+    sp->Close(CHAN_STDIN);
+  }
+};
+
+const char CommunicateTest::input[] = "this is a test.\n";  // 16 chars
+
+TEST_F(CommunicateTest, OutOfBandStdin) {
+  std::string output;
+  std::string error;
+
+  // Start the subprocess.
+  sp->SetCommand({"cat"});
+  sp->SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp->SetChannelAction(CHAN_STDERR, ACTION_PIPE);
+  sp->SetChannelAction(CHAN_STDIN, ACTION_PIPE);
+  sp->Start();
+  // Clear non-blocking to simplify the writer loop.
+  fcntl(sp->GetFD(CHAN_STDIN), F_SETFL, 0);
+
+  // Start writing in another thread.
+  thread::Executor::DefaultExecutor()->Schedule([this] { WriteInput(); });
+
+  // Block until the process completes.
+  EXPECT_EQ(0, sp->Communicate(&output, &error));
+  EXPECT_TRUE(input_done);
+  EXPECT_EQ(kInputReps * strlen(input), output.length());
+  EXPECT_EQ(0, error.length());
+}
+
+TEST_F(CommunicateTest, NoStartFails) {
+  std::string output;
+  std::string error;
+
+  sp->SetCommand({"echo", "abc"});
+  sp->SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp->SetChannelAction(CHAN_STDERR, ACTION_PIPE);
+
+  // We failed to call Start(). This should fail quickly.
+  EXPECT_NE(sp->Communicate(&output, &error), 0);
+  EXPECT_THAT(output, IsEmpty());
+  EXPECT_THAT(error, IsEmpty());
+}
+
+// A shell one-liner to write a lot of data, with stdout and stderr print
+// statements interleaved.
+const char* kOutputScript =
+    "text=\"this is a test of the emergency broadcast system.\"; "
+    "i=0; while [ $i -lt 1000 ]; do echo \"$text\"; echo \"$text\" >&2; "
+    "i=$(( i + 1 )); done";
+
+// Length of data written to each of stdout and stderr in the above script.
+const int kOutputLength = 50 * 1000;
+
+TEST_F(SubProcessTest, LotsOfOutput) {
+  // Stdout and stderr are separate pipes, stored in separate strings.
+  std::string output;
+  std::string error;
+  CHECK_EQ(SubProcess::GetStatusOutput(kOutputScript, &output, &error), 0);
+  CHECK_EQ(kOutputLength, output.length());
+  CHECK_EQ(kOutputLength, error.length());
+}
+
+TEST_F(SubProcessTest, LotsOfOutput_CombinedStdoutStderr) {
+  // Stdout and stderr share the same pipe, stored in the same string.
+  std::string output;
+  CHECK_EQ(SubProcess::GetStatusOutput(kOutputScript, &output), 0);
+  CHECK_EQ(2 * kOutputLength, output.length());
+}
+
+TEST_F(SubProcessTest, LotsOfOutput_NullOutput) {
+  // Stdout and stderr share the same pipe, and are not stored (but are read).
+  CHECK_EQ(SubProcess::GetStatusOutput(kOutputScript, nullptr), 0);
+}
+
 TEST_F(SubProcessTest, GetEnvironInheritsInitially) {
   SubProcess::EnvMap actual;
   SubProcess p;
@@ -1427,6 +1678,40 @@ TEST_F(SubProcessTest, GetDefaultEnviron) {
   }  // find nullptr
   std::set<std::string> ret(round_trip, round_trip + i);
   EXPECT_EQ(orig, ret);
+}
+
+TEST_F(SubProcessTest, SetEnvironHugepageHint) {
+  const char* const envp[] = {"FOO=BAR", "GOOGLE_MLOCK_HINT=BAZ", nullptr};
+  SubProcess::EnvMap in;
+  in["FOO"] = "BAR";
+  in["GOOGLE_MLOCK_HINT"] = "BAZ";
+  SubProcess::EnvMap out;
+
+  // Confirm we pass GOOGLE_MLOCK_HINT.
+  {
+    SubProcess p;
+    p.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+    p.SetProgram("/usr/bin/env", {"/usr/bin/env"});
+
+    p.SetEnviron(envp);
+    p.GetEnviron(&out);
+    EXPECT_EQ(2, out.size());
+    EXPECT_EQ("BAR", out["FOO"]);
+    EXPECT_EQ("BAZ", out["GOOGLE_MLOCK_HINT"]);
+
+    p.SetEnviron(in);
+    p.GetEnviron(&out);
+    EXPECT_EQ(2, out.size());
+    EXPECT_EQ("BAR", out["FOO"]);
+    EXPECT_EQ("BAZ", out["GOOGLE_MLOCK_HINT"]);
+
+    p.Start();
+    std::string output;
+    p.Communicate(&output);
+
+    EXPECT_THAT(output, testing::ContainsRegex("FOO=BAR"));
+    EXPECT_THAT(output, testing::ContainsRegex("GOOGLE_MLOCK_HINT=BAZ"));
+  }
 }
 
 class InheritedSubProcess : public SubProcess {
@@ -1625,3 +1910,81 @@ class DoomedSubProcess : public SubProcess {
     }
   }
 };
+
+// Test what happens if the child process is signaled before it has a chance
+// to send back any file descriptors for ACTION_PIPE channels. This simulates a
+// situation where the child process is killed by a third party
+// shortly after being spawned.
+TEST_F(SubProcessTest, ImmediateFailureTest) {
+  // Reduce the limit on the number of open fds to something fairly small, so
+  // that later on we can confirm that we aren't leaking file descriptors.
+  static const rlim_t kMaxFds = 100;
+  struct rlimit rlim;
+  PCHECK(getrlimit(RLIMIT_NOFILE, &rlim) != -1);
+  // Save the current limits and restore them when the test ends.
+  absl::Cleanup rlimt_restorer = [rlim] {
+    LOG(INFO) << "Restoring RLIMIT_NOFILE to " << rlim.rlim_cur;
+    PCHECK(setrlimit(RLIMIT_NOFILE, &rlim) != -1);
+  };
+  // Decrease the soft limit for the duration of this test.
+  rlim.rlim_cur = std::min(rlim.rlim_cur, kMaxFds);
+  LOG(INFO) << "Lowering RLIMIT_NOFILE to " << rlim.rlim_cur;
+  PCHECK(setrlimit(RLIMIT_NOFILE, &rlim) != -1);
+
+  DoomedSubProcess sp;
+  sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp.SetChannelAction(CHAN_STDERR, ACTION_DUPPARENT);
+  sp.EnableChildSetupLogs(true);
+  sp.SetProgram("/bin/echo", {"echo", "Hello, World!"});
+
+  for (FailHow how : {FailHow::KILL, FailHow::TERM}) {
+    sp.fail_how_ = how;
+    for (FailWhen when : {FailWhen::EARLY, FailWhen::LATE}) {
+      LOG(INFO) << "Failing by " << static_cast<int>(how)
+                << ((when == FailWhen::EARLY) ? " early" : " late");
+      sp.fail_when_ = when;
+      if (how == FailHow::KILL) {
+        // When the child dies due to SIGKILL, Start() should fail with an
+        // appropriate error message. We do this many times to make sure it
+        // doesn't leak file descriptors.
+        for (int i = 0; i < kMaxFds * 2; ++i) {
+          ASSERT_FALSE(sp.Start());
+          EXPECT_EQ(SubProcess::kExecFailed, sp.exit_status());
+          EXPECT_THAT(
+              sp.error_text(),
+              HasSubstr(
+                  "Child process failed unexpectedly, and before it called "
+                  "exec(): Success"));
+          LOG(INFO) << "Start() returned false, as expected, "
+                       "because the child was killed.";
+        }
+        // Disable the early dying hack, and re-use the SubProcess object again
+        // to make sure it wasn't left in a bad state.
+        LOG(INFO) << "Trying normal case...";
+        sp.fail_when_ = FailWhen::NEVER;
+        ASSERT_TRUE(sp.Start());
+        {
+          std::string output;
+          ASSERT_EQ(0, sp.Communicate(&output));
+          EXPECT_EQ("Hello, World!\n", output);
+        }
+        EXPECT_EQ(0, sp.exit_status());
+        EXPECT_EQ("", sp.error_text());
+        LOG(INFO) << "Normal case worked.";
+      } else {
+        CHECK(how == FailHow::TERM);
+        // SIGTERM received by the child during setup should be consumed and
+        // ignored.
+        ASSERT_TRUE(sp.Start());
+        {
+          std::string output;
+          ASSERT_EQ(0, sp.Communicate(&output));
+          EXPECT_EQ("Hello, World!\n", output);
+        }
+        EXPECT_EQ(0, sp.exit_status());
+        EXPECT_EQ("", sp.error_text());
+        LOG(INFO) << "SIGTERM was ignored.";
+      }
+    }
+  }
+}

@@ -83,6 +83,7 @@
 #include "gloop/base/scheduling/domain.h"
 #include "gloop/base/strerror.h"
 #include "gloop/base/sysinfo.h"
+#include "gloop/strings/bytestream.h"
 #include "gloop/strings/util.h"
 #include "gloop/util/functional/from_callback.h"
 #include "gloop/util/gtl/unique_array.h"
@@ -2441,6 +2442,214 @@ static bool MaybeDupDescriptor(SubProcess* sp, Channel chan) {
   if (!sp.Start()) return -1;
   if (!sp.Wait()) return -1;
   return sp.exit_status();
+}
+
+// GetStatusOutput()
+// L < subproc_mu
+/* static */ int SubProcess::GetStatusOutput(absl::string_view cmd,
+                                             std::string* stdout_output) {
+  SubProcess sp;
+  sp.SetShellCommand(cmd);
+  sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp.SetChannelAction(CHAN_STDERR, ACTION_MAPTOSTDOUT);
+  if (!sp.Start()) return -1;
+  return sp.Communicate(stdout_output);
+}
+
+// GetStatusOutput()
+// L < subproc_mu
+/* static */ int SubProcess::GetStatusOutput(absl::string_view cmd,
+                                             std::string* stdout_output,
+                                             std::string* stderr_output) {
+  SubProcess sp;
+  sp.SetShellCommand(cmd);
+  sp.SetChannelAction(CHAN_STDOUT, ACTION_PIPE);
+  sp.SetChannelAction(CHAN_STDERR, ACTION_PIPE);
+  if (!sp.Start()) return -1;
+  return sp.Communicate(stdout_output, stderr_output);
+}
+
+namespace {
+// Helper function for Communicate.
+void MaybeAddFD(Channel channel, SubProcess* sp, Channel* channels, pollfd* fds,
+                int* descriptors_to_poll, int* descriptors_left,
+                short events) {  // NOLINT(runtime/int)
+  if (sp->GetChannelAction(channel) != ACTION_PIPE) return;
+  channels[*descriptors_to_poll] = channel;
+  fds[*descriptors_to_poll].fd = sp->GetFD(channel);
+  fds[*descriptors_to_poll].events = events;
+  fds[*descriptors_to_poll].revents = 0;
+  (*descriptors_to_poll)++;
+  (*descriptors_left)++;
+}
+}  // namespace
+
+int SubProcess::Communicate(strings::ByteSource* stdin_input,
+                            strings::ByteSink* stdout_output,
+                            strings::ByteSink* stderr_output) {
+  if (pid() == -1) {
+    // Start() failed or hasn't been called at all.
+    // Return immediately instead of blocking forever.
+    LOG(ERROR) << "Start failed or hasn't been called";
+    return -1;
+  }
+  absl::FixedArray<char> buffer(4096);
+  const int kMaxDescriptorsToPoll = 3;
+  int descriptors_left = 0;
+  int descriptors_to_poll = 0;
+  Channel channels[kMaxDescriptorsToPoll];
+  pollfd fds[kMaxDescriptorsToPoll];
+  // Set up file descriptors to poll.
+  if (stdin_input != nullptr) {
+    // Stdin is special; it must only be added if stdin_input is specified. If
+    // stdin is always added to the poll loop for ACTION_PIPE, then writing to
+    // this pipe outside of Communicate may cause deadlock (closing the pipe
+    // won't decrement descriptors_left, and poll will block until the process
+    // terminates, which may never happen).
+    MaybeAddFD(CHAN_STDIN, this, channels, fds, &descriptors_to_poll,
+               &descriptors_left, POLLOUT);
+  }
+  MaybeAddFD(CHAN_STDOUT, this, channels, fds, &descriptors_to_poll,
+             &descriptors_left, POLLIN);
+  MaybeAddFD(CHAN_STDERR, this, channels, fds, &descriptors_to_poll,
+             &descriptors_left, POLLIN);
+  errno = EINTR;
+
+  while (descriptors_left > 0) {
+    base::scheduling::Domain::StartPotentiallyBlockingRegion();
+    int data_count = poll(fds, descriptors_to_poll, -1);
+    base::scheduling::Domain::FinishPotentiallyBlockingRegion();
+    if (data_count <= 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      PLOG(ERROR) << "PID " << pid_ << ": poll failed";
+      for (int i = 0; i < descriptors_to_poll; ++i) {
+        Close(channels[i]);
+      }
+      break;
+    }
+
+    for (int i = 0; i < descriptors_to_poll; ++i) {
+      // A cursory look through the Linux kernel source indicates that Linux
+      // will return POLLERR if you attempt to poll(2) the write end of pipe
+      // which has no readers [1]. In that case, the appropriate course of
+      // action is to just close the fd and ignore it thereafter. That said,
+      // there's other cases that POLLERR can occur [2], depending on the
+      // filesystem which is behind the fd which is being polled, so this
+      // behavior may not be correct for all possible scenarios.
+      // [1]:
+      // https://github.com/torvalds/linux/blob/ba836a6f5ab1243ff5e08a941a2d1de8b31244e1/fs/pipe.c#L542
+      // [2]: <link>
+      if (fds[i].revents & POLLERR) {
+        // Unspecified error. There's no more information available.
+        LOG(ERROR) << "PID " << pid_ << ": poll failed";
+        fds[i].fd = -1;
+        descriptors_left--;
+        Close(channels[i]);
+      }
+      // This should "never" happen. If it does, someone has e.g. closed our fd.
+      CHECK(!(fds[i].revents & POLLNVAL));
+
+      // If fds[i].revents & POLLHUP, the remote side closed its connection,
+      // but there may be data waiting to be read. read() will return 0 bytes
+      // when we consume all the data, so just ignore that error.
+
+      if ((fds[i].revents & POLLIN) != 0) {
+        int bytes = read(fds[i].fd, buffer.data(), buffer.size());
+        if (bytes == 0) {
+          // All data read
+          fds[i].fd = -1;
+          descriptors_left--;
+          Close(channels[i]);
+        } else if (bytes > 0) {
+          strings::ByteSink* curr_sink =
+              (channels[i] == CHAN_STDOUT ? stdout_output : stderr_output);
+          if (curr_sink != nullptr) {
+            curr_sink->Append(absl::string_view(buffer.data(), bytes));
+          }
+        } else if (errno != EINTR) {
+          PLOG(ERROR) << "PID " << pid_ << ": read failed";
+          fds[i].fd = -1;
+          descriptors_left--;
+          Close(channels[i]);
+        }
+      } else if ((fds[i].revents & POLLOUT) != 0) {
+        absl::string_view data_to_write = stdin_input->Peek();
+        if (data_to_write.empty()) {
+          fds[i].fd = -1;
+          descriptors_left--;
+          Close(channels[i]);
+        } else {
+          ssize_t bytes =
+              write(fds[i].fd, data_to_write.data(), data_to_write.size());
+          if (bytes >= 0) {
+            stdin_input->Skip(bytes);
+          } else if (errno != EINTR && errno != EAGAIN) {
+            PLOG(ERROR) << "PID " << pid_ << ": write failed";
+            fds[i].fd = -1;
+            descriptors_left--;
+            Close(channels[i]);
+          }
+        }
+      }
+    }
+  }
+  if (!Wait()) return -1;
+  return exit_status();
+}
+
+namespace {
+
+// Wraps strings::StringByteSink in the face of an optional target.
+class OptionalByteSink {
+ public:
+  // Constructs a StringByteSink if `output` is not null.
+  explicit OptionalByteSink(std::string* output) {
+    if (output != nullptr) {
+      sink_.emplace(output);
+    }
+  }
+
+  // Returns a pointer to a byte sink which writes to the `output` passed to the
+  // constructor, or nullptr if `output` was null.
+  strings::StringByteSink* get() {
+    return sink_.has_value() ? &*sink_ : nullptr;
+  }
+
+ private:
+  std::optional<strings::StringByteSink> sink_;
+};
+
+}  // namespace
+
+int SubProcess::Communicate(const std::string* stdin_input,
+                            std::string* stdout_output,
+                            std::string* stderr_output) {
+  strings::ArrayByteSource stdin_source(
+      stdin_input != nullptr ? absl::string_view(*stdin_input) : "");
+  OptionalByteSink stdout_sink(stdout_output);
+  OptionalByteSink stderr_sink(stderr_output);
+  return Communicate((stdin_input != nullptr ? &stdin_source : nullptr),
+                     stdout_sink.get(), stderr_sink.get());
+}
+
+int SubProcess::Communicate(absl::string_view stdin_input,
+                            std::string* stdout_output,
+                            std::string* stderr_output) {
+  strings::ArrayByteSource stdin_source(stdin_input);
+  OptionalByteSink stdout_sink(stdout_output);
+  OptionalByteSink stderr_sink(stderr_output);
+  return Communicate(&stdin_source, stdout_sink.get(), stderr_sink.get());
+}
+
+int SubProcess::Communicate(std::string* stdout_output,
+                            std::string* stderr_output) {
+  return Communicate(nullptr, stdout_output, stderr_output);
+}
+
+int SubProcess::Communicate(std::string* stdout_output) {
+  return Communicate(nullptr, stdout_output, nullptr);
 }
 
 void SubProcess::SetCallbackOnChange(

@@ -349,6 +349,7 @@
 #include "absl/log/log.h"
 #include "absl/strings/string_view.h"
 #include "gloop/base/file_toc.h"
+#include "gloop/strings/bytestream.h"
 
 //  We depend on these being the canonical 0, 1, 2.
 enum Channel
@@ -981,6 +982,63 @@ class SubProcess {
   //                    CheckRunning()).
   virtual bool Wait();
 
+  // Communicate()
+  //   This is similar to Python's subprocess.Popen.communicate(). This
+  //    asynchronously reads from the child's stdout and stderr and writes to
+  //    their stdin until all output pipes have closed, then waits for the
+  //    process to exit.
+  //   Note: Do NOT call Wait() after calling Communicate as it will always
+  //    fail, since Communicate calls Wait() internally.
+  //   'stdin_input', 'stdout_output' and 'stderr_output' may be NULL.
+  //   If this SubProcess object is not configured to send stdout or stderr to
+  //    pipes, the process's output will not be captured and the output sinks
+  //    will not be called.
+  //   If this SubProcess object is not configured to take stdin from a pipe,
+  //    stdin_input will be ignored.
+  //   See SetChannelAction() to configure stdin/stdout/stderr. The default for
+  //    all channels is ACTION_CLOSE, which will not allow any input or output
+  //    by way of these methods.
+  //   Note: stdin_input = NULL behaves differently than a ByteSource with
+  //    nothing to read. The former will allow the caller to write to the stdin
+  //    pipe outside of Communicate, whereas the latter will cause Communicate
+  //    to take ownership of the pipe and close it (since no more data remains
+  //    to write).
+  //   Returns the command's exit status.
+  //
+  //  IMPORTANT: Communicate will only exit after output pipes have been closed.
+  //  If you are manually killing the subprocess (eg: after a timeout), and that
+  //  subprocess forked & piped its stdout/stderr (eg: the subprocess was a
+  //  shell script calling a binary), Communicate may still be waiting for the
+  //  subprocess's children to exit.
+  int Communicate(strings::ByteSource* stdin_input,
+                  strings::ByteSink* stdout_output,
+                  strings::ByteSink* stderr_output);
+
+  // Communicate()
+  //   Convenience method. Calls Communicate after converting the stdin_input
+  //   string to ByteSource and stdout / stderr strings to ByteSink.
+  //   Note: the Python - SWIG'ed version is Communicate3.
+  virtual int Communicate(const std::string* stdin_input,
+                          std::string* stdout_output,
+                          std::string* stderr_output);
+
+  // An alias to the above, with more limited functionality (since stdin_input
+  // can't be NULL).
+  virtual int Communicate(absl::string_view stdin_input,
+                          std::string* stdout_output,
+                          std::string* stderr_output);
+
+  // Communicate()
+  //   Convenience method. Equivalent to
+  //   Communicate(nullptr, stdout_output, stderr_output)
+  //   Note: the Python - SWIG'ed version is Communicate2.
+  virtual int Communicate(std::string* stdout_output,
+                          std::string* stderr_output);
+
+  // Communicate()
+  //   Convenience method. Equivalent to Communicate(stdout_output, NULL).
+  virtual int Communicate(std::string* stdout_output);
+
   // SetCallbackOnChange()
   //   Sets a callback that is invoked when the return value from
   //   wait4() indicates that the process did not exit.  The supplied
@@ -1019,6 +1077,25 @@ class SubProcess {
   //    Emulate the popen()/pclose() library functions
   static FILE* POpen(absl::string_view cmd, absl::string_view mode);
   static int PClose(FILE* fp);
+
+  // GetStatusOutput()
+  //    Emulate base/sysutil.cc::GetStatusOutput()
+  //    Execute 'command', blocks until it completes, and stores its
+  //    stdout and stderr in 'OUTPUT' (so these shouldn't be too large).
+  //    'OUTPUT' may be NULL.
+  //    Returns the command's exit status
+  static int GetStatusOutput(absl::string_view cmd, std::string* stdout_output);
+
+  // GetStatusOutput()
+  //    Same as GetStatusOutput, except that stdout and stderr are
+  //    separately available.
+  //    Execute 'command', blocks until it completes, and stores its
+  //    stdout in 'stdout_output' and stderr in 'stderr_output'
+  //    (so these shouldn't be too large).
+  //    'stdout_output' and 'stderr_output' may be NULL.
+  //    Returns the command's exit status
+  static int GetStatusOutput(absl::string_view cmd, std::string* stdout_output,
+                             std::string* stderr_output);
 
   // StringToExecutableFile()
   //   Given a string with raw executable data, create an unlinked temporary
