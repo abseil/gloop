@@ -136,7 +136,7 @@ void CheckDestPreconditions(D& dest, size_t num_bytes, size_t max_dest_bytes) {
   absl::base_internal::HardeningAssertLE(num_bytes, max_dest_bytes);
   // Multidimensional arrays count in their innermost element type.
   using Scalar = std::remove_all_extents_t<element_type_t<D>>;
-  DCHECK_EQ(num_bytes % sizeof(Scalar), 0)
+  DCHECK_EQ(num_bytes % sizeof(Scalar), size_t{0})
       << "num_bytes (" << num_bytes << ") is not a multiple of the destination "
       << "element size (" << sizeof(Scalar) << ")";
 }
