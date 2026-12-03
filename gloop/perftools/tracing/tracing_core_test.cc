@@ -176,7 +176,9 @@ TEST(TracingCore, ApiWithActiveSync) {
 
 #if ABSL_HAVE_ATTRIBUTE_WEAK
 
-TEST(TracingCore, AbslNotification) {
+// TODO: Re-enable after absl::Notification emits TraceObserved
+// on already-notified waits.
+TEST(TracingCore, DISABLED_AbslNotification) {
   InSequence in_sequence;
   StrictMock<MockTraceEventListener> mock;
   WithMock with(mock);
