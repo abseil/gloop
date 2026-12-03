@@ -579,6 +579,7 @@ cc_test(
         "//gloop/base:googleinit",
         "//gloop/base:init_google",
         "//gloop/base:port",
+        "//gloop/base:process_state",
         "//gloop/base:raw_logging",
         "//gloop/base:signal-handler",
         "//gloop/base:spinlock",

@@ -833,7 +833,40 @@ void CopyUcontext(ucontext_t* dst, const ucontext_t* src) {
 #ifndef NDEBUG
   memset(reinterpret_cast<char*>(dst) + size, 0xAB, sizeof(ucontext_t) - size);
 #endif
-#else   // !__linux__ || !(__i386__ || __x86_64__ || __aarch64__)
+#elif defined(__linux__) && defined(__riscv)
+  // Check uc_link > 0 instead of referencing uc_flags: glibc RISC-V names the
+  // leading field __uc_flags, whereas llvm-libc/musl name it uc_flags.
+  static_assert(offsetof(ucontext_t, uc_link) > 0,
+                "unexpected ucontext_t layout on riscv");
+  static_assert(
+      offsetof(ucontext_t, uc_link) < offsetof(ucontext_t, uc_mcontext),
+      "unexpected ucontext_t layout on riscv");
+  static_assert(
+      offsetof(ucontext_t, uc_stack) < offsetof(ucontext_t, uc_mcontext),
+      "unexpected ucontext_t layout on riscv");
+  static_assert(
+      offsetof(ucontext_t, uc_sigmask) < offsetof(ucontext_t, uc_mcontext),
+      "unexpected ucontext_t layout on riscv");
+  static_assert(offsetof(ucontext_t, uc_mcontext) <=
+                    offsetof(ucontext_t, uc_mcontext.__gregs),
+                "unexpected ucontext_t layout on riscv");
+  static_assert(offsetof(ucontext_t, uc_mcontext.__gregs) +
+                        sizeof(dst->uc_mcontext.__gregs) <=
+                    offsetof(ucontext_t, uc_mcontext.__fpregs),
+                "unexpected ucontext_t layout on riscv");
+  // The FP register state (__fpregs) is stored at the end of mcontext_t in a
+  // union large enough for the Q extension (528 bytes), whereas the kernel or
+  // runtime signal frame near the top of an alternate signal stack may omit
+  // unused FP extensions or trailing padding. Only copy up to __fpregs since
+  // stack trace extraction only reads __gregs.
+  const size_t size = offsetof(ucontext_t, uc_mcontext.__fpregs);
+  static_assert(size <= sizeof(ucontext_t),
+                "unexpected ucontext_t layout on riscv");
+  memcpy(dst, src, size);
+#ifndef NDEBUG
+  memset(reinterpret_cast<char*>(dst) + size, 0xAB, sizeof(ucontext_t) - size);
+#endif
+#else   // !__linux__ || !(__i386__ || __x86_64__ || __aarch64__ || __riscv)
   // We are not aware of any such troubles on other architectures,
   // so just copy the struct.
   memcpy(dst, src, sizeof(*dst));

@@ -77,6 +77,7 @@
 #include "gloop/base/googleinit.h"
 #include "gloop/base/init_google.h"
 #include "gloop/base/port.h"
+#include "gloop/base/process_state.h"
 #include "gloop/base/raw_logging.h"
 #include "gloop/base/signal-handler.h"
 #include "gloop/base/sysinfo.h"
@@ -2350,6 +2351,102 @@ TEST(ThreadDeathTest, SetJoinableAfterStartCrashes) {
   EXPECT_DEATH_IF_SUPPORTED(t.SetJoinable(false), "Only call SetJoinable");
   t.Join();
 }
+
+#if defined(__linux__)
+TEST(ThreadTest, ProcessStackTracesOnGuardBoundedAltStack) {
+  if (!ShouldRunSignalTest()) {
+    GTEST_SKIP() << "Skipping signal test; preconditions not met.";
+  }
+
+  // Allocate an alternate signal stack immediately below a PROT_NONE guard
+  // page so that copying past the kernel's signal-frame ucontext_t prefix
+  // faults with SIGSEGV.
+  const int page_size_int = getpagesize();
+  ASSERT_GT(page_size_int, 0);
+  const size_t page_size = static_cast<size_t>(page_size_int);
+  const int32_t required_alt_size = GetRequiredAlternateSignalStackSize();
+  ASSERT_GT(required_alt_size, 0);
+  const size_t alt_size = static_cast<size_t>(required_alt_size);
+  ASSERT_EQ(alt_size % page_size, 0);
+  const size_t total_size = alt_size + page_size;
+  void* mapping = mmap(nullptr, total_size, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  ASSERT_NE(mapping, MAP_FAILED);
+  absl::Cleanup unmap = [=] { munmap(mapping, total_size); };
+  ASSERT_EQ(
+      mprotect(static_cast<char*>(mapping) + alt_size, page_size, PROT_NONE),
+      0);
+
+  absl::Notification started;
+  absl::Notification stop;
+  ThreadCollector::ThreadTids worker_tids;
+  ClosureThread worker([&] {
+    stack_t alt = {};
+    alt.ss_sp = mapping;
+    alt.ss_size = alt_size;
+    stack_t old_alt = {};
+    PCHECK(sigaltstack(&alt, &old_alt) == 0);
+    absl::Cleanup restore_alt = [&] {
+      PCHECK(sigaltstack(&old_alt, nullptr) == 0);
+    };
+    worker_tids = ThreadCollector::ThreadTids(GetTID(), pthread_self());
+    started.Notify();
+    stop.WaitForNotification();
+  });
+  worker.SetJoinable(true);
+  worker.Start();
+  absl::Cleanup join_worker = [&] {
+    stop.Notify();
+    worker.Join();
+  };
+  started.WaitForNotification();
+
+  // Initialize RunInThread's signal handler without signaling any thread, then
+  // force SA_ONSTACK so the target thread handles GOOGLE_OBSCURE_SIGNAL on its
+  // guard-bounded alt stack.
+  Thread_ProcessStackTracesArg warmup_arg;
+  warmup_arg.filter = [](void*, const LiveThread*) { return false; };
+  warmup_arg.per_thread_timeout_ms = kPerThreadTimeoutMs;
+  ASSERT_EQ(Thread_ProcessStackTraces(warmup_arg), 0);
+
+  struct sigaction old_sa = {};
+  ASSERT_EQ(sigaction(GOOGLE_OBSCURE_SIGNAL, nullptr, &old_sa), 0);
+  ASSERT_NE(old_sa.sa_flags & SA_SIGINFO, 0);
+  struct sigaction sa = old_sa;
+  sa.sa_flags |= SA_ONSTACK;
+  ASSERT_EQ(sigaction(GOOGLE_OBSCURE_SIGNAL, &sa, nullptr), 0);
+  absl::Cleanup restore_sa = [&] {
+    sigaction(GOOGLE_OBSCURE_SIGNAL, &old_sa, nullptr);
+  };
+
+  ThreadCollector collector(16);
+  Thread_ProcessStackTracesArg arg;
+  arg.filter = [](void* filter_arg, const LiveThread* thread) {
+    const auto* target =
+        static_cast<const ThreadCollector::ThreadTids*>(filter_arg);
+    return ThreadCollector::ThreadTids(LiveThread_OS_TID(thread),
+                                       LiveThread_Pthread_TID(thread)) ==
+           *target;
+  };
+  arg.filter_arg = &worker_tids;
+  arg.process_trace = &collector.AddStackTrace;
+  arg.process_trace_arg = &collector;
+  arg.per_thread_timeout_ms = kPerThreadTimeoutMs;
+
+  constexpr int kMaxAttempts = 5;
+  int dropped = -1;
+  for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+    collector.Reset();
+    dropped = Thread_ProcessStackTraces(arg);
+    if (dropped == 0) {
+      break;
+    }
+    absl::SleepFor(absl::Milliseconds(100));
+  }
+  ASSERT_EQ(dropped, 0);
+  EXPECT_THAT(collector.ThreadIds(), Contains(worker_tids));
+}
+#endif  // defined(__linux__)
 
 }  // namespace
 
