@@ -33,9 +33,10 @@ namespace concurrent {
 class InternalIncrementalBarrier;
 
 // IncrementalBarrier is a convenience class to be used in place of a barrier
-// (defined in util/functional/barrier.h). It is particularly helpful when you
-// don't know the correct value of N when constructing the barrier. For example,
-// consider the following usage of barrier:
+// (defined in gloop/concurrent/barrier/barrier.h). It is
+// particularly helpful when you don't know the correct value of N when
+// constructing the barrier. For example, consider the following usage of
+// barrier:
 //
 //   void MakeCalls() {
 //     int calls_to_make = 0;
@@ -46,7 +47,7 @@ class InternalIncrementalBarrier;
 //
 //     // +1 in case Lookup finishes quickly and done() results in "this" being
 //     // deleted, invalidating objects_.
-//     auto barrier = util::functional::NewBarrier(calls_to_make + 1, done);
+//     auto barrier = concurrent::NewBarrier(calls_to_make + 1, done);
 //     for (int i = 0; i < objects_.size(); ++i) {
 //       if (CrazyComplicatedPredicate(objects_[i])) {
 //         Lookup(objects_[i], barrier);
