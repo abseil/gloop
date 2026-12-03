@@ -270,7 +270,8 @@ bool CountingMutex::ThreadContext::HasReader(const CountingMutex* p) const {
 // `percpu_data_` to a static inactive handle, `null_handle_`. As the
 // `percpu_data_` is loaded inside the critical section (which we make sure is
 // complete or restarted), doing so directly disables any change of any CPU
-// counter, and we have a single (predicted) branch inside the rseq.
+// counter, keeping only two predicted branches inside the rseq (negative CPU ID
+// and inactive slot).
 //
 // In the slow path, we use rseq to safely initialize the CPU slot: the `mu_`
 // locks synchronizes against any writer lock, the rseq makes sure we can
@@ -290,10 +291,10 @@ bool CountingMutex::ThreadContext::HasReader(const CountingMutex* p) const {
 
 CountingMutex::Handle CountingMutex::InitHandle(std::atomic<uint32_t>* ptr) {
   const int num_cpus = base::subtle::percpu::NumCPUs();
-  for (int i = 0; i < num_cpus + 2; ++i) {
+  for (int i = 0; i < num_cpus; ++i) {
     ptr[i * kPerRegion].store(0, std::memory_order_relaxed);
   }
-  return Handle{ptr + 2 * kPerRegion};
+  return Handle{ptr};
 }
 
 CountingMutex::Handle CountingMutex::AllocHandle() {
@@ -309,11 +310,10 @@ CountingMutex::Handle CountingMutex::AllocHandle() {
     }
   }
 
-  // Allocate space for NumCPUs + 2. The 2 extra entries are to allow for
-  // directly addressing rseq -1 and -2 values for `uninitialized` and
-  // 'not registered' indexes. This allows a single branch fast path.
+  // Allocate space for [0, NumCPUs). Negative rseq CPU IDs (-1/-2) are
+  // rejected in RefFast(), avoiding +256 B that crosses TCMalloc size classes.
   const int num_cpus = base::subtle::percpu::NumCPUs();
-  const size_t n = kPerRegion * num_cpus + 2 * kPerRegion;
+  const size_t n = static_cast<size_t>(kPerRegion) * num_cpus;
   auto* ptr = new std::atomic<uint32_t>[n];
   auto* const ptr_end = ptr + kPerRegion;
   Handle handle = InitHandle(ptr++);
@@ -332,7 +332,7 @@ CountingMutex::Handle CountingMutex::AllocHandle() {
 void CountingMutex::FreeHandle(Handle handle) {
   assert(handle.ptr != nullptr);
   absl::MutexLock lock(freelist_mutex);
-  freelist().push_back(handle.ptr - 2 * kPerRegion);
+  freelist().push_back(handle.ptr);
 }
 
 void CountingMutex::WaitReaderLocks() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
