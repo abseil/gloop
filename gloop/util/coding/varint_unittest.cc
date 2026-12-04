@@ -648,6 +648,110 @@ TEST(VarintTest, Parse64BackwardSlowInvalid) {
   EXPECT_EQ(val, 0xdeadbeefdeadbeefull);  // Should not be written
 }
 
+// Verifies backward parse/skip helpers handle empty (null and non-null) and
+// exact-sized buffers without out-of-bounds pointer arithmetic.
+TEST(VarintTest, BackwardEmptyAndShortBuffers) {
+  uint32_t val32 = 0xdeadbeefu;
+  uint64_t val64 = 0xdeadbeefdeadbeefull;
+  const char empty = 0;
+  for (const char* p : {static_cast<const char*>(nullptr), &empty}) {
+    EXPECT_THAT(Varint::Parse32Backward(p, p, &val32), IsNull());
+    EXPECT_THAT(Varint::Parse64Backward(p, p, &val64), IsNull());
+    EXPECT_THAT(Varint::Skip32Backward(p, p), IsNull());
+    EXPECT_THAT(Varint::Skip64Backward(p, p), IsNull());
+  }
+  EXPECT_EQ(val32, 0xdeadbeefu);
+  EXPECT_EQ(val64, 0xdeadbeefdeadbeefull);
+
+  for (uint32_t v : {0u, 128u, 16384u, 1u << 21, ~uint32_t{0}}) {
+    std::string enc;
+    Varint::Append32(&enc, v);
+    std::vector<char> exact(enc.begin(), enc.end());
+    uint32_t parsed = 0;
+    EXPECT_EQ(Varint::Parse32Backward(exact.data() + exact.size(), exact.data(),
+                                      &parsed),
+              exact.data());
+    EXPECT_EQ(parsed, v);
+    EXPECT_EQ(Varint::Skip32Backward(exact.data() + exact.size(), exact.data()),
+              exact.data());
+  }
+  for (uint64_t v : {uint64_t{0}, uint64_t{128}, uint64_t{1} << 28,
+                     uint64_t{1} << 56, ~uint64_t{0}}) {
+    std::string enc;
+    Varint::Append64(&enc, v);
+    std::vector<char> exact(enc.begin(), enc.end());
+    uint64_t parsed = 0;
+    EXPECT_EQ(Varint::Parse64Backward(exact.data() + exact.size(), exact.data(),
+                                      &parsed),
+              exact.data());
+    EXPECT_EQ(parsed, v);
+    EXPECT_EQ(Varint::Skip64Backward(exact.data() + exact.size(), exact.data()),
+              exact.data());
+  }
+}
+
+template <typename T, int kMax,
+          const char* (*ParseFn)(const char*, const char*, T*),
+          const char* (*SkipFn)(const char*, const char*)>
+void VerifyBackwardOverflow(const std::vector<unsigned char>& bad_lasts,
+                            unsigned char max_valid_last, T max_mid_val) {
+  std::vector<unsigned char> buf(kMax + 1, 0x80);
+  buf[0] = 0x00;
+  const char* base = reinterpret_cast<const char*>(buf.data());
+  const T kSentinel = static_cast<T>(0xdeadbeefdeadbeefull);
+  for (unsigned char bad : bad_lasts) {
+    buf[kMax] = bad;
+    for (const char* b : {base, base + 1}) {  // fast path and slow path
+      T val = kSentinel;
+      EXPECT_THAT(ParseFn(base + kMax + 1, b, &val), IsNull());
+      EXPECT_EQ(val, kSentinel);
+      EXPECT_THAT(SkipFn(base + kMax + 1, b), IsNull());
+    }
+  }
+  const struct {
+    unsigned char b1, mid, last;
+    int offset;
+    T expected;
+  } kValid[] = {
+      {0x80, 0x80, 0x00, 1, T{0}},
+      {0xFF, 0xFF, max_valid_last, 1, ~T{0}},
+      {0x00, 0xFF, 0x7F, 2, max_mid_val},
+  };
+  for (const auto& c : kValid) {
+    std::fill(buf.begin() + 2, buf.end() - 1, c.mid);
+    buf[1] = c.b1;
+    buf[kMax] = c.last;
+    for (const char* b : {base, base + 1}) {
+      T val = 123;
+      EXPECT_EQ(ParseFn(base + kMax + 1, b, &val), base + c.offset);
+      EXPECT_EQ(val, c.expected);
+      EXPECT_EQ(SkipFn(base + kMax + 1, b), base + c.offset);
+    }
+  }
+  std::fill(buf.begin(), buf.end() - 1, 0x80);
+  buf[kMax] = 0x01;
+  T val = kSentinel;
+  EXPECT_THAT(ParseFn(base + kMax + 1, base, &val), IsNull());
+  EXPECT_EQ(val, kSentinel);
+  EXPECT_THAT(SkipFn(base + kMax + 1, base), IsNull());
+}
+
+// Verifies 5th-byte overflow rejection, valid/denormalized 5-byte acceptance,
+// and >5-byte rejection on both fast and slow 32-bit backward paths.
+TEST(VarintTest, ParseAndSkip32BackwardOverflow) {
+  VerifyBackwardOverflow<uint32_t, Varint::kMax32, Varint::Parse32Backward,
+                         Varint::Skip32Backward>({0x10, 0x11, 0x7F}, 0x0F,
+                                                 0x0FFFFFFFu);
+}
+
+// Verifies 10th-byte overflow rejection, valid/denormalized 10-byte acceptance,
+// and >10-byte rejection on both fast and slow 64-bit backward paths.
+TEST(VarintTest, ParseAndSkip64BackwardOverflow) {
+  VerifyBackwardOverflow<uint64_t, Varint::kMax64, Varint::Parse64Backward,
+                         Varint::Skip64Backward>({0x02, 0x03, 0x7F}, 0x01,
+                                                 0x7FFFFFFFFFFFFFFFull);
+}
+
 // Helper routine to initialize an array of N values based on "bit_len".
 // If "bit_len" is 0, random values are chosen.  Otherwise, the values
 // are all the same constant value of "1ull << bit_len"
@@ -1014,6 +1118,39 @@ BENCHMARK(BM_Parse64WithLimitMinLimitValueLatency)
     ->Arg(8)
     ->Arg(50)
     ->Arg(63);
+
+template <typename T, void (*AppendFn)(std::string*, T),
+          const char* (*ParseBackwardFn)(const char*, const char*, T*)>
+static void RunParseBackwardBM(benchmark::State& state) {
+  constexpr int kBatchSize = 1024;
+  uint64_t vals[kBatchSize];
+  InitArray(vals, kBatchSize, state.range(0), state);
+  std::string s;
+  for (int i = 0; i < kBatchSize; i++) AppendFn(&s, static_cast<T>(vals[i]));
+  const char* const base = s.data();
+  const char* const end = base + s.size();
+  while (state.KeepRunningBatch(kBatchSize)) {
+    const char* p = end;
+    for (int i = 0; i < kBatchSize; ++i) {
+      T v;
+      p = ParseBackwardFn(p, base, &v);
+      benchmark::DoNotOptimize(v);
+    }
+    benchmark::DoNotOptimize(p);
+  }
+}
+
+static void BM_Parse32Backward(benchmark::State& state) {
+  RunParseBackwardBM<uint32_t, Varint::Append32, Varint::Parse32Backward>(
+      state);
+}
+BENCHMARK(BM_Parse32Backward)->Arg(0)->Arg(1)->Arg(8)->Arg(24)->Arg(30);
+
+static void BM_Parse64Backward(benchmark::State& state) {
+  RunParseBackwardBM<uint64_t, Varint::Append64, Varint::Parse64Backward>(
+      state);
+}
+BENCHMARK(BM_Parse64Backward)->Arg(0)->Arg(1)->Arg(8)->Arg(50)->Arg(63);
 
 static void BM_Append32(benchmark::State& state) {
   uint32_t val = 1 << state.range(0);

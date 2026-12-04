@@ -257,6 +257,15 @@ class Encoder {
 
   void EnsureSlowPath(size_t N);
 
+  // Checks whether `ptr + offset <= limit` using `uintptr_t` arithmetic,
+  // avoiding pointer-arithmetic and relational-comparison UB on null or short
+  // buffers while letting the compiler emit LEA + CMP.
+  static bool OffsetWithinLimit(const unsigned char* ptr, int offset,
+                                const unsigned char* limit) {
+    return reinterpret_cast<uintptr_t>(ptr) + offset <=
+           reinterpret_cast<uintptr_t>(limit);
+  }
+
   // Puts varint64 from decoder for varint64 sizes from 3 ~ 10. This is less
   // common cases compared to 1 - 2 byte varint64. Returns false if either the
   // encoder or the decoder fails the boundary check, or varint64 size exceeds
@@ -405,8 +414,8 @@ inline bool Encoder::PutVarint64FromDecoderLessCommonSizes(Decoder* dec) {
 
   // Check once if both the encoder and the decoder have enough room for
   // maximum varint64 (kVarintMax64) instead of checking at every bytes.
-  if (ABSL_PREDICT_TRUE(dec_ptr <= dec_limit - kVarintMax64 &&
-                        buf_ <= limit_ - kVarintMax64)) {
+  if (ABSL_PREDICT_TRUE(OffsetWithinLimit(dec_ptr, kVarintMax64, dec_limit) &&
+                        OffsetWithinLimit(buf_, kVarintMax64, limit_))) {
     if (dec_ptr[2] < 128) {
       CopyAndAdvance<3>(&dec->buf_, &buf_);
     } else if (dec_ptr[3] < 128) {
@@ -481,8 +490,8 @@ ABSL_ATTRIBUTE_ALWAYS_INLINE inline bool Encoder::put_varint64_from_decoder(
     return true;
   }
 
-  if (dec_ptr < dec->limit_ - 1 && dec_ptr[1] < 128) {
-    if (ABSL_PREDICT_FALSE(enc_ptr >= limit_ - 1)) {
+  if (OffsetWithinLimit(dec_ptr, 2, dec->limit_) && dec_ptr[1] < 128) {
+    if (ABSL_PREDICT_FALSE(!OffsetWithinLimit(enc_ptr, 2, limit_))) {
       return false;
     }
     memcpy(enc_ptr, dec_ptr, 2);
@@ -535,11 +544,13 @@ inline void Decoder::gets(void* dst, size_t n) {
 
   size_t len = n - 1;
   DCHECK_GE(limit_, buf_);
-  if (n > static_cast<size_t>(1 + limit_ - buf_)) {
+  if (len > static_cast<size_t>(limit_ - buf_)) {
     len = limit_ - buf_;
   }
   (reinterpret_cast<char*>(dst))[len] = '\0';
-  getcn(dst, '\0', len);
+  if (len > 0) {
+    getcn(dst, '\0', len);
+  }
 }
 
 inline const char* Decoder::skip(ptrdiff_t n) {

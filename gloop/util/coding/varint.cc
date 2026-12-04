@@ -234,28 +234,6 @@ const char* Varint::Parse64BackwardSlow(const char* ptr, const char* base,
   return prev;
 }
 
-namespace {
-
-// Checks whether advancing `ptr` by `offset` bytes stays within `limit`
-// (`ptr + offset <= limit`) using `uintptr_t` arithmetic.
-//
-// The natural ways to write this bounds check are either
-// `ptr + offset <= limit` or `limit - ptr >= offset`. The former has
-// Undefined Behavior in C++ when `ptr` or `limit` is null and when `ptr` is
-// near the top of the address space. The latter compiles to SUB instead of
-// LEA, so is slower.
-//
-// By performing the comparison in the integer domain (uintptr_t), we avoid
-// both pointer arithmetic UB and relational pointer comparison UB (e.g. on
-// nullptr), while allowing the compiler to generate an efficient LEA
-// instruction.
-inline bool OffsetWithinLimit(const char* ptr, int offset, const char* limit) {
-  return reinterpret_cast<uintptr_t>(ptr) + offset <=
-         reinterpret_cast<uintptr_t>(limit);
-}
-
-}  // namespace
-
 const char* Varint::Parse64WithLimit(const char* p, const char* l,
                                      uint64_t* OUTPUT) {
   if (OffsetWithinLimit(p, kMax64, l)) {
@@ -326,15 +304,37 @@ const char* Varint::Skip32BackwardSlow(const char* p, const char* b) {
   const unsigned char* base = reinterpret_cast<const unsigned char*>(b);
   assert(ptr >= base);
 
-  // If the initial pointer is at the base or if the previous byte is not
-  // the last byte of a varint, we return nullptr since there is nothing to
-  // skip.
-  if (ptr == base) return nullptr;
-  if (*(--ptr) > 127) return nullptr;
+  if (ptr == base) {
+    // Nothing before `ptr` to skip.
+    return nullptr;
+  }
 
-  for (int i = 0; i < 5; i++) {
+  const unsigned char last = *(--ptr);
+  if (last > 127) {
+    // The byte immediately before `ptr` is not the terminating byte of a
+    // varint.
+    return nullptr;
+  }
+
+  for (int i = 0; i < 4; i++) {
     if (ptr == base) return reinterpret_cast<const char*>(ptr);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
+  }
+
+  if (last >= 16) {
+    // The 5th byte stores at most 4 bits (< 16) for a valid varint32. Anything
+    // outside the four least significant bits is invalid.
+    return nullptr;
+  }
+
+  if (ptr == base) {
+    // Valid 5-byte varint starting at `base`.
+    return reinterpret_cast<const char*>(ptr);
+  }
+
+  if (*(--ptr) < 128) {
+    // Valid 5-byte varint preceded by the terminating byte of a prior varint.
+    return reinterpret_cast<const char*>(ptr + 1);
   }
 
   return nullptr;  // value is too long to be a varint32
@@ -345,15 +345,37 @@ const char* Varint::Skip64BackwardSlow(const char* p, const char* b) {
   const unsigned char* base = reinterpret_cast<const unsigned char*>(b);
   assert(ptr >= base);
 
-  // If the initial pointer is at the base or if the previous byte is not
-  // the last byte of a varint, we return nullptr since there is nothing to
-  // skip.
-  if (ptr == base) return nullptr;
-  if (*(--ptr) > 127) return nullptr;
+  if (ptr == base) {
+    // Nothing before `ptr` to skip.
+    return nullptr;
+  }
 
-  for (int i = 0; i < 10; i++) {
+  const unsigned char last = *(--ptr);
+  if (last > 127) {
+    // The byte immediately before `ptr` is not the terminating byte of a
+    // varint.
+    return nullptr;
+  }
+
+  for (int i = 0; i < 9; i++) {
     if (ptr == base) return reinterpret_cast<const char*>(ptr);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
+  }
+
+  if (last >= 2) {
+    // The 10th byte stores at most 1 bit (< 2) for a valid varint64. Anything
+    // outside the least significant bit is invalid.
+    return nullptr;
+  }
+
+  if (ptr == base) {
+    // Valid 10-byte varint starting at `base`.
+    return reinterpret_cast<const char*>(ptr);
+  }
+
+  if (*(--ptr) < 128) {
+    // Valid 10-byte varint preceded by the terminating byte of a prior varint.
+    return reinterpret_cast<const char*>(ptr + 1);
   }
 
   return nullptr;  // value is too long to be a varint64

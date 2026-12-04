@@ -171,9 +171,20 @@ class Varint {
 
   static void Append32Slow(std::string* s, uint32_t value);
   static void Append64Slow(std::string* s, uint64_t value);
+
+  // Checks whether `ptr + offset <= limit` using `uintptr_t` arithmetic,
+  // avoiding pointer-arithmetic and relational-comparison UB on null or short
+  // buffers while letting the compiler emit LEA + CMP.
+  static bool OffsetWithinLimit(const char* ptr, int offset, const char* limit);
 };
 
 /***** Implementation details; clients should ignore *****/
+
+inline bool Varint::OffsetWithinLimit(const char* ptr, int offset,
+                                      const char* limit) {
+  return reinterpret_cast<uintptr_t>(ptr) + offset <=
+         reinterpret_cast<uintptr_t>(limit);
+}
 
 // NOLINTBEGIN(readability/braces) Many false positives.
 
@@ -255,7 +266,7 @@ inline const char* Varint::Skip32WithLimit(const char* p, const char* l) {
 
 inline const char* Varint::Parse32Backward(const char* p, const char* base,
                                            uint32_t* OUTPUT) {
-  if (p > base + kMax32) {
+  if (OffsetWithinLimit(base, kMax32 + 1, p)) {
     // Fast path
     const unsigned char* ptr = reinterpret_cast<const unsigned char*>(p);
     uint32_t byte, result;
@@ -276,6 +287,9 @@ inline const char* Varint::Parse32Backward(const char* p, const char* base,
     result |= (byte & 127);
     byte = *(--ptr);
     if (byte < 128) goto done;
+    // 5th byte (the first byte read backwards, currently in bits 21..27 of
+    // `result`) must be < 16 so the 32-bit value does not overflow.
+    if ((result >> 21) >= 16) return nullptr;
     result <<= 7;
     result |= (byte & 127);
     byte = *(--ptr);
@@ -290,14 +304,18 @@ inline const char* Varint::Parse32Backward(const char* p, const char* base,
 }
 
 inline const char* Varint::Skip32Backward(const char* p, const char* base) {
-  if (p > base + kMax32) {
+  if (OffsetWithinLimit(base, kMax32 + 1, p)) {
     const unsigned char* ptr = reinterpret_cast<const unsigned char*>(p);
-    if (*(--ptr) > 127) return nullptr;
+    const unsigned char last = *(--ptr);
+    if (last > 127) return nullptr;
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
-    if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
+    // 5th byte stores at most 4 bits (< 16) for a valid varint32.
+    if (last < 16 && *(--ptr) < 128) {
+      return reinterpret_cast<const char*>(ptr + 1);
+    }
     return nullptr;  // value is too long to be a varint32
   } else {
     return Skip32BackwardSlow(p, base);
@@ -405,7 +423,7 @@ inline const char* Varint::Skip64WithLimit(const char* p, const char* l) {
 
 inline const char* Varint::Parse64Backward(const char* p, const char* b,
                                            uint64_t* OUTPUT) {
-  if (p > b + kMax64) {
+  if (OffsetWithinLimit(b, kMax64 + 1, p)) {
     // Fast path
     const unsigned char* ptr = reinterpret_cast<const unsigned char*>(p);
     uint32_t byte;
@@ -449,6 +467,9 @@ inline const char* Varint::Parse64Backward(const char* p, const char* b,
     res |= (byte & 127);
     byte = *(--ptr);
     if (byte < 128) goto done;
+    // 10th byte (the first byte read backwards, currently in bits 56..62 of
+    // `res`) must be < 2 so the 64-bit value does not overflow.
+    if ((res >> 56) >= 2) return nullptr;
     res <<= 7;
     res |= (byte & 127);
     byte = *(--ptr);
@@ -465,10 +486,11 @@ inline const char* Varint::Parse64Backward(const char* p, const char* b,
 }
 
 inline const char* Varint::Skip64Backward(const char* p, const char* b) {
-  if (p > b + kMax64) {
+  if (OffsetWithinLimit(b, kMax64 + 1, p)) {
     // Fast path
     const unsigned char* ptr = reinterpret_cast<const unsigned char*>(p);
-    if (*(--ptr) > 127) return nullptr;
+    const unsigned char last = *(--ptr);
+    if (last > 127) return nullptr;
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
@@ -478,7 +500,10 @@ inline const char* Varint::Skip64Backward(const char* p, const char* b) {
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
     if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
-    if (*(--ptr) < 128) return reinterpret_cast<const char*>(ptr + 1);
+    // 10th byte stores at most 1 bit (< 2) for a valid varint64.
+    if (last < 2 && *(--ptr) < 128) {
+      return reinterpret_cast<const char*>(ptr + 1);
+    }
     return nullptr;  // value is too long to be a varint64
   } else {
     return Skip64BackwardSlow(p, b);

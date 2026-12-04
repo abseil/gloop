@@ -247,6 +247,88 @@ TEST(CoderUnitTest, GetsZeroLength) {
   EXPECT_EQ(dec.pos(), 0);
 }
 
+// Verifies `Decoder::gets` writes a NUL terminator without past-end pointer UB
+// or null `memccpy` on empty decoders and short buffers.
+TEST(CoderUnitTest, GetsEmptyAndShortDecoder) {
+  Decoder empty_dec(absl::string_view{});
+  char dst[8] = "ZZZZZZZ";
+  // Single-byte destination buffer on an empty decoder writes only NUL.
+  empty_dec.gets(dst, 1);
+  EXPECT_EQ(dst[0], '\0');
+  EXPECT_EQ(empty_dec.pos(), 0);
+
+  // Larger destination buffer on an empty decoder writes NUL without copying.
+  dst[0] = 'Z';
+  empty_dec.gets(dst, sizeof(dst));
+  EXPECT_EQ(dst[0], '\0');
+  EXPECT_EQ(empty_dec.pos(), 0);
+
+  // Short non-NUL-terminated input shorter than `dst` copies all bytes + NUL.
+  std::vector<char> short_buf = {'a', 'b', 'c'};
+  Decoder short_dec(short_buf.data(), short_buf.size());
+  short_dec.gets(dst, sizeof(dst));
+  EXPECT_STREQ(dst, "abc");
+  EXPECT_EQ(short_dec.avail(), 0);
+}
+
+// Verifies `Encoder::put_varint64_from_decoder` handles null/empty and
+// exact/short encoder and decoder buffers without pointer-underflow UB.
+TEST(CoderUnitTest, PutVarint64FromDecoderEmptyAndShortBuffers) {
+  char out16[16];
+  Encoder enc16(out16, sizeof(out16));
+  Decoder empty_dec(absl::string_view{});
+  // Empty decoder with valid encoder returns false without advancing either.
+  EXPECT_FALSE(enc16.put_varint64_from_decoder(&empty_dec));
+  EXPECT_EQ(enc16.length(), 0);
+  EXPECT_EQ(empty_dec.pos(), 0);
+
+  // Both encoder and decoder empty returns false without null dereference.
+  Encoder empty_enc;
+  EXPECT_FALSE(empty_enc.put_varint64_from_decoder(&empty_dec));
+  EXPECT_EQ(empty_enc.length(), 0);
+
+  const std::vector<std::vector<unsigned char>> valid_varints = {
+      {0x01},
+      {0x80, 0x01},
+      {0x80, 0x80, 0x01},
+      {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01},
+  };
+  for (const auto& bytes : valid_varints) {
+    // Valid varint into an empty encoder fails without writing or advancing.
+    Decoder dec_for_empty(bytes.data(), bytes.size());
+    EXPECT_FALSE(empty_enc.put_varint64_from_decoder(&dec_for_empty));
+    EXPECT_EQ(empty_enc.length(), 0);
+    EXPECT_EQ(dec_for_empty.pos(), 0);
+
+    // Exact-sized encoder and decoder buffers copy the varint cleanly.
+    std::vector<unsigned char> out(bytes.size(), 0);
+    Decoder dec(bytes.data(), bytes.size());
+    Encoder enc(out.data(), out.size());
+    EXPECT_TRUE(enc.put_varint64_from_decoder(&dec));
+    EXPECT_EQ(dec.avail(), 0);
+    EXPECT_EQ(enc.avail(), 0);
+    EXPECT_EQ(out, bytes);
+
+    if (bytes.size() > 1) {
+      // Encoder 1 byte too small rejects without advancing encoder or decoder.
+      std::vector<unsigned char> short_out(bytes.size() - 1, 0);
+      Decoder dec2(bytes.data(), bytes.size());
+      Encoder short_enc(short_out.data(), short_out.size());
+      EXPECT_FALSE(short_enc.put_varint64_from_decoder(&dec2));
+      EXPECT_EQ(short_enc.length(), 0);
+      EXPECT_EQ(dec2.pos(), 0);
+
+      // Truncated decoder missing its final byte fails without advancing.
+      std::vector<unsigned char> trunc(bytes.begin(), bytes.end() - 1);
+      Decoder trunc_dec(trunc.data(), trunc.size());
+      Encoder full_enc(out.data(), out.size());
+      EXPECT_FALSE(full_enc.put_varint64_from_decoder(&trunc_dec));
+      EXPECT_EQ(full_enc.length(), 0);
+      EXPECT_EQ(trunc_dec.pos(), 0);
+    }
+  }
+}
+
 TEST(CoderUnitTest, CreateDecoder) {
   absl::string_view buf = "foo";
   Decoder d(buf);
