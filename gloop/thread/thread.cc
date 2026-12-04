@@ -288,16 +288,8 @@ extern bool StackShouldIncludeGuardSize() {
   // __ANDROID_API_P__ is not defined, so assume this build is targeting an
   // earlier version of Android.
   return true;
-#elif defined(__linux__)
-#if defined(__GLIBC_PREREQ)
-#if __GLIBC_PREREQ(2, 27)
-  return false;
-#else
-  return true;
-#endif
-#else
-  return true;  // Not glibc
-#endif
+#elif defined(__linux__) && defined(__GLIBC_PREREQ)
+  return !__GLIBC_PREREQ(2, 27);
 #else
   return false;
 #endif

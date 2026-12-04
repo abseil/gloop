@@ -155,4 +155,56 @@ INSTANTIATE_TEST_SUITE_P(
                           "_GuardType_", std::get<1>(info.param).name);
     });
 
+// Walks down from the current frame one page at a time until hitting the
+// PROT_NONE guard region.
+size_t DetectReadableStackSize(size_t pagesize) {
+  const uintptr_t frame =
+      reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+  uintptr_t page = frame & ~uintptr_t{pagesize - 1};
+  while (page >= pagesize &&
+         base::AddressIsReadable(reinterpret_cast<const void*>(page))) {
+    page -= pagesize;
+  }
+  return frame - (page + pagesize);
+}
+
+// Verifies that requesting a large guard region does not inflate a thread's
+// usable stack allocation (i.e. StackShouldIncludeGuardSize() matches the
+// underlying libc's pthread_attr_setstacksize() semantics).
+TEST(GuardSizeTest, GuardSizeDoesNotInflateStack) {
+  const int64_t sysconf_pagesize = sysconf(_SC_PAGESIZE);
+  ASSERT_GT(sysconf_pagesize, 0);
+  const size_t pagesize = static_cast<size_t>(sysconf_pagesize);
+
+  const size_t stack_size = 16 * pagesize;
+  const size_t small_guard = pagesize;
+  // Larger than any earlier GuardTest stack (even under TSan's stack
+  // multiplier) so glibc's stack cache cannot reuse a bigger stack here.
+  const size_t large_guard = 4096 * pagesize;
+
+  // Spawns a thread with a fixed requested stack size and the given guard size,
+  // returning the actual readable stack span above its PROT_NONE guard region.
+  auto measure = [&](size_t guard_size) {
+    size_t detected = 0;
+    ClosureThread t(thread::Options()
+                        .set_stack_size(stack_size)
+                        .set_guard_size(guard_size)
+                        .set_joinable(true),
+                    "guardtest",
+                    [&] { detected = DetectReadableStackSize(pagesize); });
+    t.Start();
+    t.Join();
+    return detected;
+  };
+
+  // Compare readable stack sizes with a 1-page vs. 4096-page guard. If
+  // StackShouldIncludeGuardSize() erroneously returns true on a libc that
+  // allocates guards outside stack_size, large_guard_stack grows by
+  // ~large_guard.
+  const size_t small_guard_stack = measure(small_guard);
+  const size_t large_guard_stack = measure(large_guard);
+  EXPECT_GE(large_guard_stack, stack_size / 2);
+  EXPECT_LT(large_guard_stack, small_guard_stack + large_guard / 2);
+}
+
 }  // namespace
