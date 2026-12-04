@@ -198,6 +198,14 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI Context {
   friend class SharedContextAccess;
   // For accessing privacy context fields.
   friend class PrivacyContextAccess;
+
+ public:
+  // For internal implementation details only. Do not use from outside of
+  // gloop/base/context.*.
+  const CensusHandle& base_internal_census_handle_ref() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return census_handle_ref();
+  }
 };
 
 class ContextBuilder {
