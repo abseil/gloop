@@ -172,11 +172,7 @@ cc_library(
     name = "noop_trace_event_listener",
     srcs = ["noop_trace_event_listener.cc"],
     hdrs = ["noop_trace_event_listener.h"],
-    visibility = [
-        ":base_visibility",
-        ":internal_visibility",
-        ":trace_event_listener_visibility",
-    ],
+    visibility = [":internal_visibility"],
     deps = [
         ":trace_event_listener",
         ":tracing_base",
