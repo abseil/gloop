@@ -272,7 +272,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // is out of bounds and Abseil hardening is enabled.
   T& operator[](size_t idx) const ABSL_ATTRIBUTE_LIFETIME_BOUND {
     absl::base_internal::HardeningAssertLT(idx, size());
-    return data_[idx];
+    return data_.get()[idx];
   }
 
   // Returns the number of the elements in the owned allocation.
