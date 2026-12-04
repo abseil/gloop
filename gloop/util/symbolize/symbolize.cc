@@ -44,6 +44,7 @@
 #include <ios>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -57,13 +58,18 @@
 #endif
 #endif  // __linux__
 
+#include "absl/algorithm/container.h"
 #include "absl/base/call_once.h"
+#include "absl/base/no_destructor.h"
 #include "absl/base/optimization.h"
+#include "absl/base/thread_annotations.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/debugging/internal/symbolize.h"
 #include "absl/debugging/internal/vdso_support.h"
 #include "absl/flags/flag.h"
 #include "absl/memory/memory.h"
 #include "absl/status/statusor.h"
+#include "absl/synchronization/mutex.h"
 #include "absl/types/span.h"
 #include "gloop/base/arena.h"
 #include "gloop/base/proc_maps.h"
@@ -147,18 +153,327 @@ void SymbolMap::AddGeneratedLibrary(std::string elf_name, uint64_t map_beg,
   g_genlibs->emplace_back(elf_name, map_beg, map_end, map_offset);
 }
 
+namespace {
+
+// Below this threshold of named executable mappings, eager SymbolMap::GetCached
+// is fast and avoids double-parsing the main binary in statically linked
+// servers that later call SymbolMap::GetCached().
+constexpr size_t kDefaultOnDemandMinMappings = 64;
+
+std::atomic<bool> g_global_init_started{false};
+std::atomic<size_t> g_on_demand_min_mappings{kDefaultOnDemandMinMappings};
+std::atomic<size_t> g_on_demand_load_count{0};
+
+void ResolveFromSymbolMap(const SymbolMap& symbol_map,
+                          absl::Span<void* const> stack, bool demangle,
+                          std::vector<std::string>& out) {
+  out.clear();
+  out.reserve(stack.size());
+  for (void* const pc : stack) {
+    const uint64_t pos = reinterpret_cast<uintptr_t>(pc) - 1;
+    if (demangle) {
+      out.push_back(symbol_map.GetDemangledSymbolAtPosition(pos));
+    } else {
+      const char* const name = symbol_map.GetSymbolAtPosition(pos);
+      out.emplace_back(name != nullptr ? name : "");
+    }
+  }
+}
+
+class LazySymbolCache {
+ public:
+  enum class ResolveStatus {
+    kResolved,
+    kNeedsLoad,
+    kDisabled,
+  };
+
+  struct MappedRange {
+    uint64_t start = 0;
+    uint64_t end = 0;
+    // Running maximum of `end` over ranges_[0..i] so binary-search lookups
+    // handle nested or overlapping ranges in O(log N) time.
+    uint64_t max_end = 0;
+    // Non-owning pointer into `partial_maps_` (a partially populated SymbolMap
+    // covering only the executable mappings loaded in that on-demand pass), or
+    // nullptr for negative-cached non-symbolizable VMA ranges (e.g. JIT rwxp or
+    // anonymous mappings).
+    const SymbolMap* symbols = nullptr;
+  };
+
+  // Attempts to resolve every frame in `stack` under a shared reader lock.
+  // On kResolved, `out` contains raw (mangled) symbol names for all frames.
+  // On kNeedsLoad, `missed` contains unique sorted query addresses (pc - 1)
+  // that are neither covered by `ranges_` nor negative-cached in
+  // `unmapped_pcs_`.
+  // On kDisabled, global SymbolMap initialization has started and the caller
+  // must defer to SymbolMap::GetCached().
+  ResolveStatus TryResolve(absl::Span<void* const> stack,
+                           std::vector<std::string>& out,
+                           std::vector<uint64_t>& missed) const {
+    absl::ReaderMutexLock lock(mu_);
+    if (disabled_) return ResolveStatus::kDisabled;
+
+    missed.clear();
+    out.clear();
+    out.reserve(stack.size());
+    for (void* const pc : stack) {
+      const uint64_t pos = reinterpret_cast<uintptr_t>(pc) - 1;
+      if (const MappedRange* const range = FindRangeLocked(pos);
+          range != nullptr) {
+        if (missed.empty()) {
+          const char* const name = LookupSymbol(*range, pos);
+          out.emplace_back(name != nullptr ? name : "");
+        }
+      } else if (unmapped_pcs_.contains(pos)) {
+        if (missed.empty()) {
+          out.emplace_back();
+        }
+      } else {
+        missed.push_back(pos);
+      }
+    }
+    if (missed.empty()) return ResolveStatus::kResolved;
+    absl::c_sort(missed);
+    missed.erase(std::unique(missed.begin(), missed.end()), missed.end());
+    return ResolveStatus::kNeedsLoad;
+  }
+
+  // Publishes `partial` (covering `loaded_ranges`), records
+  // `unsymbolizable_ranges` as negative ranges, negative-caches any remaining
+  // uncovered `queried_addrs`, and resolves `stack` under the writer lock.
+  // Returns kDisabled if ClearAndDisable() ran while PopulateSymbols() was in
+  // flight (dropping `partial` immediately without retaining it).
+  ResolveStatus PublishAndResolve(
+      std::unique_ptr<SymbolMap> partial,
+      absl::Span<const internal::AddressRange> loaded_ranges,
+      absl::Span<const internal::AddressRange> unsymbolizable_ranges,
+      absl::Span<const uint64_t> queried_addrs, absl::Span<void* const> stack,
+      std::vector<std::string>& out) {
+    absl::WriterMutexLock lock(mu_);
+    if (disabled_) return ResolveStatus::kDisabled;
+
+    if (!loaded_ranges.empty() || !unsymbolizable_ranges.empty()) {
+      ranges_.reserve(ranges_.size() + loaded_ranges.size() +
+                      unsymbolizable_ranges.size());
+      if (!loaded_ranges.empty()) {
+        const SymbolMap* const map = partial.get();
+        partial_maps_.push_back(std::move(partial));
+        for (const internal::AddressRange& range : loaded_ranges) {
+          ranges_.push_back(MappedRange{
+              .start = range.start, .end = range.end, .symbols = map});
+        }
+      }
+      for (const internal::AddressRange& range : unsymbolizable_ranges) {
+        ranges_.push_back(MappedRange{
+            .start = range.start, .end = range.end, .symbols = nullptr});
+      }
+      absl::c_sort(ranges_, [](const MappedRange& a, const MappedRange& b) {
+        return std::tie(a.start, a.end) < std::tie(b.start, b.end);
+      });
+      // Coalesce strictly overlapping ranges with the same backing SymbolMap
+      // (e.g. nested hugepage_text / --mlock_style ranges) without merging
+      // distinct adjacent DSOs, and compute prefix max_end for O(log N) lookup.
+      size_t write_index = 0;
+      uint64_t running_max_end = 0;
+      for (const MappedRange& range : ranges_) {
+        if (write_index != 0 &&
+            ranges_[write_index - 1].symbols == range.symbols &&
+            range.start < ranges_[write_index - 1].end) {
+          ranges_[write_index - 1].end =
+              std::max(ranges_[write_index - 1].end, range.end);
+        } else {
+          ranges_[write_index++] = range;
+        }
+        running_max_end =
+            std::max(running_max_end, ranges_[write_index - 1].end);
+        ranges_[write_index - 1].max_end = running_max_end;
+      }
+      ranges_.resize(write_index);
+    }
+
+    constexpr size_t kMaxUnmappedPcs = 4096;
+    for (uint64_t pos : queried_addrs) {
+      if (unmapped_pcs_.size() < kMaxUnmappedPcs &&
+          FindRangeLocked(pos) == nullptr) {
+        unmapped_pcs_.insert(pos);
+      }
+    }
+
+    out.clear();
+    out.reserve(stack.size());
+    for (void* const pc : stack) {
+      const uint64_t pos = reinterpret_cast<uintptr_t>(pc) - 1;
+      const MappedRange* const range = FindRangeLocked(pos);
+      const char* const name =
+          range != nullptr ? LookupSymbol(*range, pos) : nullptr;
+      out.emplace_back(name != nullptr ? name : "");
+    }
+    return ResolveStatus::kResolved;
+  }
+
+  // Serializes cold PopulateSymbols() loads without blocking warm readers.
+  absl::Mutex& load_mutex() { return load_mu_; }
+
+  bool has_loaded_mappings() const {
+    absl::ReaderMutexLock lock(mu_);
+    return !partial_maps_.empty();
+  }
+
+  // Drops all partially populated SymbolMaps and prevents future publishes.
+  // Called by SymbolMap::OnceInit() before building the global SymbolMap so
+  // lazy tables are never retained alongside the full table.
+  void ClearAndDisable() {
+    absl::WriterMutexLock lock(mu_);
+    disabled_ = true;
+    ranges_.clear();
+    ranges_.shrink_to_fit();
+    absl::flat_hash_set<uint64_t>().swap(unmapped_pcs_);
+    partial_maps_.clear();
+    partial_maps_.shrink_to_fit();
+  }
+
+ private:
+  static const char* LookupSymbol(const MappedRange& range, uint64_t pos) {
+    if (range.symbols == nullptr) return nullptr;
+    const char* name = nullptr;
+    uint64_t sym_start = 0;
+    uint64_t sym_size = 0;
+    if (!range.symbols->GetSymbolInfoAtPosition(pos, &name, &sym_start,
+                                                &sym_size)) {
+      return nullptr;
+    }
+    // A zero-size symbol (e.g. assembly labels in libc) from a lower-addressed
+    // DSO in the same partial SymbolMap must not bleed into this mapping.
+    if (sym_size == 0 && sym_start < range.start) return nullptr;
+    return name;
+  }
+
+  const MappedRange* FindRangeLocked(uint64_t pos) const
+      ABSL_SHARED_LOCKS_REQUIRED(mu_) {
+    auto it = absl::c_upper_bound(ranges_, pos,
+                                  [](uint64_t addr, const MappedRange& range) {
+                                    return addr < range.start;
+                                  });
+    const MappedRange* negative_match = nullptr;
+    while (it != ranges_.begin()) {
+      --it;
+      if (it->start <= pos && pos < it->end) {
+        if (it->symbols != nullptr) return &*it;
+        negative_match = &*it;
+      }
+      if (it->max_end <= pos) break;
+    }
+    return negative_match;
+  }
+
+  absl::Mutex load_mu_;
+  mutable absl::Mutex mu_;
+  bool disabled_ ABSL_GUARDED_BY(mu_) = false;
+  // Partially populated SymbolMaps, each covering only the executable mappings
+  // indexed into `ranges_`.
+  std::vector<std::unique_ptr<SymbolMap>> partial_maps_ ABSL_GUARDED_BY(mu_);
+  std::vector<MappedRange> ranges_ ABSL_GUARDED_BY(mu_);
+  absl::flat_hash_set<uint64_t> unmapped_pcs_ ABSL_GUARDED_BY(mu_);
+};
+
+LazySymbolCache& LazyCache() {
+  static absl::NoDestructor<LazySymbolCache> cache;
+  return *cache;
+}
+
+}  // namespace
+
 // static
 void SymbolMap::OnceInit() {
   CHECK(!IsCacheInitialized());  // Paranoia.
+  // Stop on-demand callers from populating new partial maps and drop any
+  // existing ones before building the full table so peak RAM never holds both.
+  g_global_init_started.store(true, std::memory_order_release);
+  LazyCache().ClearAndDisable();
+
   // Get the flag and map outside of any locks (b/36422185#comment21).
   const int compression_level =
       absl::GetFlag(FLAGS_symbol_map_compression_level);
   auto symbol_map =
       SymbolMap::CreateInternal(/*copy_symbol_names=*/false, compression_level);
-
-  // Install it.
   g_cached_symbol_map.store(symbol_map.release(), std::memory_order_release);
 }
+
+namespace internal {
+std::vector<std::string> GetSymbolsAtPositionsOnDemand(
+    absl::Span<void* const> stack, bool demangle) {
+  std::vector<std::string> out;
+  if (stack.empty()) return out;
+
+#if __ELF__
+  bool use_global = g_global_init_started.load(std::memory_order_acquire);
+  if (!use_global) {
+    LazySymbolCache& cache = LazyCache();
+    std::vector<uint64_t> missed;
+    LazySymbolCache::ResolveStatus status =
+        cache.TryResolve(stack, out, missed);
+    if (status == LazySymbolCache::ResolveStatus::kNeedsLoad) {
+      // Read the flag outside of any locks.
+      const int compression_level =
+          absl::GetFlag(FLAGS_symbol_map_compression_level);
+      absl::MutexLock load_lock(cache.load_mutex());
+      status = cache.TryResolve(stack, out, missed);
+      if (status == LazySymbolCache::ResolveStatus::kNeedsLoad) {
+        const size_t min_mappings =
+            cache.has_loaded_mappings()
+                ? 0
+                : g_on_demand_min_mappings.load(std::memory_order_relaxed);
+        // Copy symbol names into the partial map's arena so ElfReader unmaps
+        // .strtab/.dynstr immediately instead of leaking VMAs when the lazy
+        // cache is cleared in OnceInit().
+        auto partial = absl::WrapUnique(
+            new SymbolMap(/*copy_symbol_names=*/true, compression_level));
+        std::vector<AddressRange> loaded_ranges;
+        std::vector<AddressRange> unsymbolizable_ranges;
+        g_on_demand_load_count.fetch_add(1, std::memory_order_relaxed);
+        if (SymbolMap::PopulateSymbols(*partial, missed, min_mappings,
+                                       &loaded_ranges,
+                                       &unsymbolizable_ranges)) {
+          status = cache.PublishAndResolve(std::move(partial), loaded_ranges,
+                                           unsymbolizable_ranges, missed, stack,
+                                           out);
+        } else {
+          status = LazySymbolCache::ResolveStatus::kDisabled;
+        }
+      }
+    }
+    use_global = (status == LazySymbolCache::ResolveStatus::kDisabled);
+  }
+  if (use_global) {
+    ResolveFromSymbolMap(SymbolMap::GetCached(), stack, demangle, out);
+    return out;
+  }
+
+  if (demangle) {
+    for (std::string& name : out) {
+      if (name.empty()) continue;
+      std::string demangled;
+      util::DemangleToString(name.c_str(), &demangled);
+      name = std::move(demangled);
+    }
+  }
+  return out;
+#else
+  ResolveFromSymbolMap(SymbolMap::GetCached(), stack, demangle, out);
+  return out;
+#endif  // __ELF__
+}
+
+size_t SetOnDemandMinMappingsForTesting(size_t min_mappings) {
+  return g_on_demand_min_mappings.exchange(min_mappings,
+                                           std::memory_order_relaxed);
+}
+
+size_t OnDemandLoadCountForTesting() {
+  return g_on_demand_load_count.load(std::memory_order_relaxed);
+}
+}  // namespace internal
 
 // static
 const SymbolMap& SymbolMap::GetCached() {
@@ -677,134 +992,295 @@ static uint64_t GetMainExecutableBaseAddress() {
 
 #endif  // __ELF__
 
-void SymbolMap::PopulateSymbols(SymbolMap& symbols) {
+bool SymbolMap::PopulateSymbols(
+    SymbolMap& symbols, absl::Span<const uint64_t> filter_addrs,
+    size_t min_mappings, std::vector<internal::AddressRange>* loaded_ranges,
+    std::vector<internal::AddressRange>* unsymbolizable_ranges) {
   // For non-ELF platforms, we currently have no mechanism to enumerate our own
   // symbols. In this case we just leave the map empty, and all operations will
   // fail to resolve anything useful.
+#ifdef ABSL_HAVE_VDSO_SUPPORT
+  bool load_vdso = filter_addrs.empty();
+#endif
 #if __ELF__
   struct Info {
     std::string file_name;
-    uint64_t file_offset;
-    uint64_t mem_offset;
-    uint64_t length;
+    uint64_t file_offset = 0;
+    uint64_t mem_offset = 0;
+    uint64_t length = 0;
   };
   auto info_lt = [](const Info& a, const Info& b) {
     return std::tie(a.file_name, a.file_offset, a.mem_offset, a.length) <
            std::tie(b.file_name, b.file_offset, b.mem_offset, b.length);
   };
+  auto matches_filter = [filter_addrs](uint64_t start, uint64_t end) {
+    if (filter_addrs.empty()) return true;
+    if (end <= filter_addrs.front() || filter_addrs.back() < start) {
+      return false;
+    }
+    const auto it = absl::c_lower_bound(filter_addrs, start);
+    return it != filter_addrs.end() && *it < end;
+  };
 
   ProcMapsIterator it(0);  // 0 -> current process.
 
-  // When copy_symbol_names_ == true,  ElfReader will create new /proc/.../maps
+  // When copy_symbol_names_ == true, ElfReader will create new /proc/.../maps
   // mappings. We don't want these mappings to interfere with ProcMapsIterator,
   // so we first accumulate iteration results into image_info, and then process
   // all images without any further ProcMapsIterator involvement.
   std::vector<Info> image_info;
+  std::optional<internal::AddressRange> vdso_range;
   if (it.Valid()) {
-    Info info;
-    uint64_t end;
-    char *file_name, *flags;
+    // When filtering, store all named r-xp mappings in compact flat storage
+    // during the single /proc/self/maps pass so we can count total mappings
+    // and retain every r-xp VMA of each matched file without per-line
+    // std::string allocations for unmatched DSOs.
+    struct RawMapping {
+      size_t name_offset = 0;
+      size_t name_length = 0;
+      uint64_t file_offset = 0;
+      uint64_t mem_offset = 0;
+      uint64_t length = 0;
+    };
+    std::string raw_names;
+    std::vector<RawMapping> raw_mappings;
+    absl::flat_hash_set<std::string> matched_files;
+    size_t num_executable_mappings = 0;
+
+    auto is_tagged_anon = [](absl::string_view name) {
+      // This is an anonymous VMA that has been tagged using
+      // prctl(PR_SET_VMA).
+      static constexpr absl::string_view kAnonTag = "[anon:";
+      return absl::StartsWith(name, kAnonTag);
+    };
+    uint64_t mem_offset = 0;
+    uint64_t end = 0;
+    uint64_t file_offset = 0;
+    char* file_name = nullptr;
+    char* flags = nullptr;
     std::string memfd_name;
-    while (it.Next(&info.mem_offset, &end, &flags, &info.file_offset, nullptr,
-                   &file_name)) {
-      VLOG(10) << "[" << std::hex << info.mem_offset << ", " << std::hex << end
-               << "] file offset: " << std::hex << info.file_offset
+    while (
+        it.Next(&mem_offset, &end, &flags, &file_offset, nullptr, &file_name)) {
+      VLOG(10) << "[" << std::hex << mem_offset << ", " << std::hex << end
+               << "] file offset: " << std::hex << file_offset
                << " flags: " << flags << " name: '" << file_name << "'";
       // We only collect "r-xp" maps (i.e. readonly and executable).
       // We don't collect writable maps.  They are most likely for data.
-      if (flags[0] == 'r' && flags[1] == '-' && flags[2] == 'x') {
-        static const char memfd_tag[] = "/memfd:google_dlopen_";
-        if (&dlopen_with_offset::GetDlFdPath != nullptr &&
-            strncmp(file_name, memfd_tag, sizeof(memfd_tag) - 1) == 0) {
-          auto fd_path = dlopen_with_offset::GetDlFdPath(file_name);
-          if (fd_path.ok()) {
-            memfd_name = *std::move(fd_path);
-            file_name = memfd_name.data();
-          }
+      if (flags[0] != 'r' || flags[1] != '-' || flags[2] != 'x') {
+        if (unsymbolizable_ranges != nullptr &&
+            matches_filter(mem_offset, end)) {
+          unsymbolizable_ranges->push_back(
+              internal::AddressRange{.start = mem_offset, .end = end});
         }
-        auto is_tagged_anon = [](const char* file_name) -> bool {
-          // This is an anonymous VMA that has been tagged using
-          // prctl(PR_SET_VMA).
-          static const char anon_tag[] = "[anon:";
-          return strncmp(file_name, anon_tag, sizeof(anon_tag) - 1) == 0;
-        };
-        if (info.file_offset == 0 &&
-            (file_name == nullptr || file_name[0] == '\0' ||
-             is_tagged_anon(file_name) ||
-             strstr(file_name, " (deleted)") != nullptr)) {
-          // Special case: file text may have been remapped to hugepages.
-          // b/28220908. Only do that when iterating over our own map.
-          absl::debugging_internal::GetFileMappingHint(
-              reinterpret_cast<const void**>(&info.mem_offset),
-              reinterpret_cast<const void**>(&end), &info.file_offset,
-              const_cast<const char**>(&file_name));
+        continue;
+      }
+
+      if (file_name != nullptr && absl::string_view(file_name) == "[vdso]") {
+        if (matches_filter(mem_offset, end)) {
+#ifdef ABSL_HAVE_VDSO_SUPPORT
+          load_vdso = true;
+#endif
+          vdso_range = internal::AddressRange{.start = mem_offset, .end = end};
         }
-        if (file_name == nullptr || file_name[0] == '\0' ||
-            is_tagged_anon(file_name)) {
-          continue;
+        continue;
+      }
+
+      static constexpr absl::string_view kMemfdTag = "/memfd:google_dlopen_";
+      if (&dlopen_with_offset::GetDlFdPath != nullptr && file_name != nullptr &&
+          absl::StartsWith(file_name, kMemfdTag)) {
+        if (auto fd_path = dlopen_with_offset::GetDlFdPath(file_name);
+            fd_path.ok()) {
+          memfd_name = *std::move(fd_path);
+          file_name = memfd_name.data();
         }
-        info.length = end - info.mem_offset;
-        info.file_name = file_name;
-        image_info.push_back(info);
+      }
+      if (file_offset == 0 && (file_name == nullptr || file_name[0] == '\0' ||
+                               is_tagged_anon(file_name) ||
+                               absl::StrContains(file_name, " (deleted)"))) {
+        // Special case: file text may have been remapped to hugepages.
+        // b/28220908. Only do that when iterating over our own map.
+        absl::debugging_internal::GetFileMappingHint(
+            reinterpret_cast<const void**>(&mem_offset),
+            reinterpret_cast<const void**>(&end), &file_offset,
+            const_cast<const char**>(&file_name));
+      }
+      if (file_name == nullptr || file_name[0] == '\0' ||
+          is_tagged_anon(file_name)) {
+        if (unsymbolizable_ranges != nullptr &&
+            matches_filter(mem_offset, end)) {
+          unsymbolizable_ranges->push_back(
+              internal::AddressRange{.start = mem_offset, .end = end});
+        }
+        continue;
+      }
+
+      ++num_executable_mappings;
+      const uint64_t length = end - mem_offset;
+      if (filter_addrs.empty()) {
+        image_info.push_back(Info{
+            .file_name = file_name,
+            .file_offset = file_offset,
+            .mem_offset = mem_offset,
+            .length = length,
+        });
+      } else {
+        const absl::string_view name_view(file_name);
+        if (matches_filter(mem_offset, end)) {
+          matched_files.emplace(name_view);
+        }
+        const size_t name_offset = raw_names.size();
+        raw_names.append(name_view.data(), name_view.size());
+        raw_mappings.push_back(RawMapping{
+            .name_offset = name_offset,
+            .name_length = name_view.size(),
+            .file_offset = file_offset,
+            .mem_offset = mem_offset,
+            .length = length,
+        });
       }
     }
+
+    if (num_executable_mappings < min_mappings) {
+      return false;
+    }
+
+    if (!filter_addrs.empty() && !matched_files.empty()) {
+      for (const RawMapping& mapping : raw_mappings) {
+        const absl::string_view name_view = absl::string_view(raw_names).substr(
+            mapping.name_offset, mapping.name_length);
+        if (matched_files.contains(name_view)) {
+          image_info.push_back(Info{
+              .file_name = std::string(name_view),
+              .file_offset = mapping.file_offset,
+              .mem_offset = mapping.mem_offset,
+              .length = mapping.length,
+          });
+        }
+      }
+    }
+
     // With --mlock_style=all, we may have duplicates in the image_info.
     // b/196670643. Filter them out.
-    std::sort(image_info.begin(), image_info.end(), info_lt);
+    absl::c_sort(image_info, info_lt);
     const Info* prev = nullptr;
+    absl::flat_hash_set<std::pair<absl::string_view, uint64_t>>
+        loaded_offset_zero_images;
 
-    uint64_t main_base = GetMainExecutableBaseAddress();
-    for (const auto& info : image_info) {
+    const uint64_t main_base =
+        filter_addrs.empty() ? GetMainExecutableBaseAddress() : 0;
+    std::vector<internal::AddressRange> pending_file_ranges;
+    bool current_file_loaded = false;
+    auto flush_file_ranges = [&] {
+      auto* const dest =
+          current_file_loaded ? loaded_ranges : unsymbolizable_ranges;
+      if (dest != nullptr) {
+        dest->insert(dest->end(), pending_file_ranges.begin(),
+                     pending_file_ranges.end());
+      }
+      pending_file_ranges.clear();
+      current_file_loaded = false;
+    };
+    for (const Info& info : image_info) {
       if (prev != nullptr && !info_lt(info, *prev) && !info_lt(*prev, info)) {
         VLOG(5) << "Discarding duplicate entry for " << info.file_name;
         continue;
       }
+      if (prev != nullptr && prev->file_name != info.file_name) {
+        flush_file_ranges();
+      }
       prev = &info;
+      if (loaded_ranges != nullptr || unsymbolizable_ranges != nullptr) {
+        pending_file_ranges.push_back(internal::AddressRange{
+            .start = info.mem_offset,
+            .end = info.mem_offset + info.length,
+        });
+      }
 
-      uint64_t file_offset = 0;
-      ElfReader reader(info.file_name, file_offset,
-                       !symbols.copy_symbol_names_);
+      const uint64_t elf_offset = 0;
+      // ElfReader::AddSymbols() parses the entire ELF image regardless of
+      // `info.length`, so deduplicate offset-0 reads for the same mapped image
+      // (keyed by path and ELF load base) to avoid duplicate symbols when a
+      // file has multiple executable VMAs (e.g. hugepage_text or -z
+      // separate-code).
+      if (elf_offset == 0 &&
+          !loaded_offset_zero_images
+               .emplace(info.file_name, info.mem_offset - info.file_offset)
+               .second) {
+        continue;
+      }
+      ElfReader reader(info.file_name, elf_offset, !symbols.copy_symbol_names_);
       if (reader.IsElf32File() || reader.IsElf64File()) {
+        current_file_loaded = true;
         // TODO: ask the ELF reader in advance how many symbols there
         // will be, so we can avoid the need for repeated reallocations.
         reader.AddSymbols(&symbols, info.mem_offset, info.file_offset,
                           info.length);
         // If this is the main binary, check if is stripped.
-        if (info.mem_offset == main_base) {
+        if (filter_addrs.empty() && info.mem_offset == main_base) {
           symbols.stripped_ = !reader.HasSymbolNames();
         }
       }
     }
+    flush_file_ranges();
+  } else if (min_mappings != 0) {
+    return false;
   }
+
   if (g_genlibs != nullptr) {
-    for (const auto& lib : *g_genlibs) {
+    for (const GeneratedLibrary& lib : *g_genlibs) {
+      if (!matches_filter(lib.map_beg, lib.map_end)) continue;
       ElfReader reader(lib.elf_name, 0, !symbols.copy_symbol_names_);
       if (reader.IsNativeElfFile()) {
+        if (loaded_ranges != nullptr) {
+          loaded_ranges->push_back(
+              internal::AddressRange{.start = lib.map_beg, .end = lib.map_end});
+        }
         const uint64_t length = lib.map_end - lib.map_beg;
         reader.AddSymbols(&symbols, lib.map_beg, lib.map_offset, length);
+      } else if (unsymbolizable_ranges != nullptr) {
+        unsymbolizable_ranges->push_back(
+            internal::AddressRange{.start = lib.map_beg, .end = lib.map_end});
       }
     }
   }
 #endif  // __ELF__
 
+#if __ELF__
+  bool vdso_loaded = false;
+#endif
 #ifdef ABSL_HAVE_VDSO_SUPPORT  // defined in vdso_support.h
-  absl::debugging_internal::VDSOSupport vdso;
-  if (vdso.IsPresent()) {
-    absl::debugging_internal::VDSOSupport::SymbolIterator it = vdso.begin();
-    for (; it != vdso.end(); ++it) {
-      const absl::debugging_internal::VDSOSupport::SymbolInfo& info = *it;
-      int symbol_type = (sizeof(info.address) == 4)
-                            ? ELF32_ST_TYPE(info.symbol->st_info)
-                            : ELF64_ST_TYPE(info.symbol->st_info);
-      // Add only STT_FUNC symbols. Ignore OBJECT, SECTION, etc.
-      if (symbol_type == STT_FUNC) {
-        symbols.AddSymbol(info.name, reinterpret_cast<uintptr_t>(info.address),
-                          info.symbol->st_size);
+  if (load_vdso) {
+    absl::debugging_internal::VDSOSupport vdso;
+    if (vdso.IsPresent()) {
+#if __ELF__
+      vdso_loaded = true;
+#endif
+      absl::debugging_internal::VDSOSupport::SymbolIterator it = vdso.begin();
+      for (; it != vdso.end(); ++it) {
+        const absl::debugging_internal::VDSOSupport::SymbolInfo& info = *it;
+        int symbol_type = (sizeof(info.address) == 4)
+                              ? ELF32_ST_TYPE(info.symbol->st_info)
+                              : ELF64_ST_TYPE(info.symbol->st_info);
+        // Add only STT_FUNC symbols. Ignore OBJECT, SECTION, etc.
+        if (symbol_type == STT_FUNC) {
+          symbols.AddSymbol(info.name,
+                            reinterpret_cast<uintptr_t>(info.address),
+                            info.symbol->st_size);
+        }
       }
     }
   }
 #endif  // ABSL_HAVE_VDSO_SUPPORT
+#if __ELF__
+  if (vdso_range.has_value()) {
+    auto* const dest = vdso_loaded ? loaded_ranges : unsymbolizable_ranges;
+    if (dest != nullptr) {
+      dest->push_back(*vdso_range);
+    }
+  }
+#endif  // __ELF__
   symbols.EnsureFinalized();
+  return true;
 }
 
 SymbolMapIterator::~SymbolMapIterator() = default;

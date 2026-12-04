@@ -33,6 +33,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "gloop/util/symbolize/symbolize.h"
 
 namespace util {
@@ -41,26 +42,40 @@ namespace {
 void PerSymbolizedStackFrame(
     void* const* stack, int depth, bool demangle,
     absl::FunctionRef<void(uint64_t, absl::string_view)> on_symbol) {
-  const SymbolMap& symbol_map = SymbolMap::GetCached();
+  if (depth <= 0) return;
+  if (SymbolMap::IsCacheInitialized()) {
+    const SymbolMap& symbol_map = SymbolMap::GetCached();
+    for (int i = 0; i < depth; ++i) {
+      // Use uintptr_t to convert void * to uint64_t safely.
+      const uint64_t pc = reinterpret_cast<uintptr_t>(stack[i]);
+      // The pc is a return address which points to the next instruction
+      // after the function call.  If the last instruction in a function
+      // is a call (to noreturn routine), the pc may point to code in the next
+      // function, or into no-man's land.  See also comments in
+      // DumpPCAndFrameSizeAndSymbol in base/examine_stack.cc.
+      std::string symbol;
+      if (demangle) {
+        symbol = symbol_map.GetDemangledSymbolAtPosition(pc - 1);
+      } else if (const char* mangled_symbol =
+                     symbol_map.GetSymbolAtPosition(pc - 1);
+                 mangled_symbol != nullptr) {
+        symbol = mangled_symbol;
+      }
+      if (symbol.empty()) {
+        symbol = "(unknown)";
+      }
+      on_symbol(pc, symbol);
+    }
+    return;
+  }
+
+  const std::vector<std::string> symbols =
+      internal::GetSymbolsAtPositionsOnDemand(absl::MakeConstSpan(stack, depth),
+                                              demangle);
   for (int i = 0; i < depth; ++i) {
-    // Use uintptr_t to convert void * to uint64_t safely.
-    const uint64_t pc = reinterpret_cast<uintptr_t>(stack[i]);
-    // The pc is a return address which points to the next instruction
-    // after the function call.  If the last instruction in a function
-    // is a call (to noreturn routine), the pc may point to code in the next
-    // function, or into no-man's land.  See also comments in
-    // DumpPCAndFrameSizeAndSymbol in base/examine_stack.cc.
-    std::string symbol;
-    if (demangle) {
-      symbol = symbol_map.GetDemangledSymbolAtPosition(pc - 1);
-    } else if (const char* mangled_symbol =
-                   symbol_map.GetSymbolAtPosition(pc - 1)) {
-      symbol = mangled_symbol;
-    }
-    if (symbol.empty()) {
-      symbol = "(unknown)";
-    }
-    on_symbol(pc, symbol);
+    on_symbol(reinterpret_cast<uintptr_t>(stack[i]),
+              symbols[i].empty() ? absl::string_view("(unknown)")
+                                 : absl::string_view(symbols[i]));
   }
 }
 

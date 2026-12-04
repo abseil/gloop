@@ -180,8 +180,10 @@ cc_library(
         "//gloop/strings:util",
         "//gloop/thread",
         "//gloop/util/coding:shrunk-array",
+        "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/debugging:debugging_internal",
         "@abseil-cpp//absl/debugging:stacktrace",
@@ -197,6 +199,7 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/types:span",
     ],
 )
@@ -269,6 +272,42 @@ cc_test(
         "@googletest//:gtest",
     ],
 ) for suffix, linkopts in RO_SEGMENT]
+
+[cc_test(
+    name = "symbolized_stacktrace_ondemand" + suffix + "_test",
+    srcs = ["symbolized_stacktrace_ondemand_test.cc"],
+    linkopts = linkopts,
+    deps = [
+        ":symbolize",
+        "//gloop:gloop_test_main",
+        "//gloop/thread",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:no_destructor",
+        "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/debugging:stacktrace",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/synchronization",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ] + select({
+        "//conditions:default": [
+            ":elf_reader",
+        ],
+    }),
+) for suffix, linkopts in RO_SEGMENT]
+
+cc_test(
+    name = "symbolized_stacktrace_ondemand_rosegment_test",
+    srcs = ["symbolized_stacktrace_ondemand_rosegment_test.cc"],
+    deps = [
+        ":symbolize",
+        "//gloop:gloop_test_main",
+        "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/debugging:stacktrace",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
 
 # Build foobar.cc with -fbasic-block-sections=all.
 cc_library(

@@ -25,6 +25,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstddef>
@@ -71,6 +72,15 @@ struct SymbolMapTestPeer {
   static std::unique_ptr<SymbolMap> CreateEmpty(int compression_level) {
     return absl::WrapUnique(
         new SymbolMap(/*copy_symbol_names=*/false, compression_level));
+  }
+
+  static bool PopulateSymbols(
+      SymbolMap& map, absl::Span<const uint64_t> filter_addrs,
+      size_t min_mappings = 0,
+      std::vector<internal::AddressRange>* loaded_ranges = nullptr,
+      std::vector<internal::AddressRange>* unsymbolizable_ranges = nullptr) {
+    return SymbolMap::PopulateSymbols(map, filter_addrs, min_mappings,
+                                      loaded_ranges, unsymbolizable_ranges);
   }
 
   // Bytes held by each part of a compressed map.
@@ -131,7 +141,10 @@ ABSL_ATTRIBUTE_NOINLINE static void Bar() {}
 namespace {
 
 using ::testing::Ge;
+using ::testing::IsEmpty;
 using ::testing::Lt;
+using ::testing::Not;
+using ::testing::NotNull;
 
 // This test must be first because the symbol cache must be empty on its start.
 TEST(SymbolMap, IndicatesIfCacheWasBuilt) {
@@ -889,6 +902,85 @@ TEST(SymbolMapCompressionParityTest, Level1AddressCapFitsSymbolSpacing) {
     EXPECT_LE(parts.addr_column + parts.addr_overflow,
               util::SymbolMapTestPeer::BaselineBytes(*map).addr_bytes);
   }
+}
+
+TEST(SymbolMapOnDemandPopulateTest, RespectsMinMappingsThreshold) {
+#if defined(__ELF__)
+  const uint64_t foo_addr = reinterpret_cast<uintptr_t>(&Foo);
+  const std::array<uint64_t, 1> filter_addrs = {foo_addr};
+
+  std::unique_ptr<SymbolMap> skipped(
+      SymbolMap::GetEmpty(/*compression_level=*/0));
+  std::vector<util::internal::AddressRange> skipped_ranges;
+  EXPECT_FALSE(util::SymbolMapTestPeer::PopulateSymbols(
+      *skipped, filter_addrs,
+      /*min_mappings=*/std::numeric_limits<size_t>::max(), &skipped_ranges));
+  EXPECT_THAT(skipped_ranges, IsEmpty());
+  EXPECT_EQ(skipped->num_symbols(), 0);
+
+  std::unique_ptr<SymbolMap> loaded(
+      SymbolMap::GetEmpty(/*compression_level=*/0));
+  std::vector<util::internal::AddressRange> loaded_ranges;
+  ASSERT_TRUE(util::SymbolMapTestPeer::PopulateSymbols(
+      *loaded, filter_addrs, /*min_mappings=*/1, &loaded_ranges));
+  EXPECT_THAT(loaded_ranges, Not(IsEmpty()));
+  EXPECT_THAT(loaded->GetSymbolAtPosition(foo_addr), NotNull());
+#else
+  GTEST_SKIP() << "On-demand ELF population requires ELF.";
+#endif
+}
+
+TEST(SymbolMapOnDemandPopulateTest, FiltersVdsoAndTracksUnsymbolizableRanges) {
+#if defined(__ELF__)
+  auto contains_addr = [](absl::Span<const util::internal::AddressRange> ranges,
+                          uint64_t addr) {
+    for (const util::internal::AddressRange& range : ranges) {
+      if (range.start <= addr && addr < range.end) return true;
+    }
+    return false;
+  };
+  int stack_var = 0;
+  const uint64_t stack_addr = reinterpret_cast<uintptr_t>(&stack_var);
+  const uint64_t foo_addr = reinterpret_cast<uintptr_t>(&Foo);
+  const std::array<uint64_t, 2> filter_addrs = {std::min(foo_addr, stack_addr),
+                                                std::max(foo_addr, stack_addr)};
+
+  std::unique_ptr<SymbolMap> map(SymbolMap::GetEmpty(/*compression_level=*/0));
+  std::vector<util::internal::AddressRange> loaded_ranges;
+  std::vector<util::internal::AddressRange> unsymbolizable_ranges;
+  ASSERT_TRUE(util::SymbolMapTestPeer::PopulateSymbols(
+      *map, filter_addrs, /*min_mappings=*/0, &loaded_ranges,
+      &unsymbolizable_ranges));
+  EXPECT_THAT(map->GetSymbolAtPosition(foo_addr), NotNull());
+  EXPECT_TRUE(contains_addr(loaded_ranges, foo_addr));
+  EXPECT_TRUE(contains_addr(unsymbolizable_ranges, stack_addr));
+
+#ifdef __linux__
+  if (const uint64_t vdso_base = getauxval(AT_SYSINFO_EHDR); vdso_base != 0) {
+    const std::unique_ptr<SymbolMap::Iterator> cached_it(
+        SymbolMap::GetCached().GetIteratorFrom(vdso_base));
+    if (!cached_it->done() && cached_it->start() < vdso_base + (64 << 10)) {
+      const uint64_t vdso_func_addr = cached_it->start();
+      // Filtering on non-vDSO addresses must not populate vDSO symbols.
+      const std::unique_ptr<SymbolMap::Iterator> partial_it(
+          map->GetIteratorFrom(vdso_func_addr));
+      EXPECT_TRUE(partial_it->done() || partial_it->start() != vdso_func_addr);
+
+      // Filtering on a vDSO address must load vDSO symbols and record [vdso].
+      std::unique_ptr<SymbolMap> vdso_map(
+          SymbolMap::GetEmpty(/*compression_level=*/0));
+      std::vector<util::internal::AddressRange> vdso_ranges;
+      const std::array<uint64_t, 1> vdso_filter = {vdso_func_addr};
+      ASSERT_TRUE(util::SymbolMapTestPeer::PopulateSymbols(
+          *vdso_map, vdso_filter, /*min_mappings=*/0, &vdso_ranges));
+      EXPECT_THAT(vdso_map->GetSymbolAtPosition(vdso_func_addr), NotNull());
+      EXPECT_TRUE(contains_addr(vdso_ranges, vdso_func_addr));
+    }
+  }
+#endif  // __linux__
+#else
+  GTEST_SKIP() << "On-demand ELF population requires ELF.";
+#endif
 }
 
 }  // namespace

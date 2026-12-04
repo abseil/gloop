@@ -49,6 +49,29 @@ extern absl::Flag<int> FLAGS_symbol_map_compression_level;
 class ProcMapsIterator;
 
 namespace util {
+namespace internal {
+struct AddressRange {
+  uint64_t start = 0;
+  uint64_t end = 0;
+};
+
+// Resolves symbols for return-address frames in `stack` (querying each frame at
+// `pc - 1`), loading only the executable mappings that contain them when the
+// process-wide SymbolMap cache has not yet been built and the process has at
+// least the minimum number of executable mappings for on-demand loading.
+std::vector<std::string> GetSymbolsAtPositionsOnDemand(
+    absl::Span<void* const> stack, bool demangle);
+
+// Overrides the minimum number of executable mappings required before
+// GetSymbolsAtPositionsOnDemand() loads mappings on demand instead of
+// delegating to SymbolMap::GetCached(). Returns the previous threshold.
+size_t SetOnDemandMinMappingsForTesting(size_t min_mappings);
+
+// Returns the number of cold on-demand PopulateSymbols() invocations performed
+// in this process.
+size_t OnDemandLoadCountForTesting();
+}  // namespace internal
+
 class SymbolMapIterator;
 // SymbolMap stores the symbols of the current process and translates
 // memory addresses into symbol names.
@@ -159,6 +182,8 @@ class SymbolMap : public internal::SymbolMapSink {
  private:
   friend class SymbolMapIterator;
   friend struct SymbolMapTestPeer;
+  friend std::vector<std::string> internal::GetSymbolsAtPositionsOnDemand(
+      absl::Span<void* const> stack, bool demangle);
 
   SymbolMap(bool copy_symbol_names, int symbol_map_compression_level);
 
@@ -166,7 +191,21 @@ class SymbolMap : public internal::SymbolMapSink {
   static std::unique_ptr<SymbolMap> CreateInternal(bool copy_symbol_names,
                                                    int compression_level);
 
-  static void PopulateSymbols(SymbolMap& symbols);
+  // Populates `symbols` from the current process's executable mappings.
+  // If `filter_addrs` (sorted ascending) is non-empty, only loads files that
+  // have at least one executable mapping containing an address in
+  // `filter_addrs`, appends all executable `[start, end)` ranges of those
+  // loaded files to `loaded_ranges` (if non-null), and appends matched
+  // non-symbolizable VMA ranges (e.g. JIT/anonymous/non-r-xp mappings) to
+  // `unsymbolizable_ranges` (if non-null).
+  // If `min_mappings > 0` and fewer than `min_mappings` named executable
+  // mappings exist in the process, returns false without parsing any ELF files
+  // so callers can defer to the full process-wide SymbolMap instead.
+  static bool PopulateSymbols(
+      SymbolMap& symbols, absl::Span<const uint64_t> filter_addrs = {},
+      size_t min_mappings = 0,
+      std::vector<internal::AddressRange>* loaded_ranges = nullptr,
+      std::vector<internal::AddressRange>* unsymbolizable_ranges = nullptr);
 
   // Reserves capacity for at least `count` more symbols, plus some headroom
   // so that symbols from subsequent small DSOs and the vDSO usually fit
