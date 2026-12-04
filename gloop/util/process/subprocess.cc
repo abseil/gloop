@@ -44,7 +44,24 @@
 #include <asm/ldt.h>  // For struct user_desc
 #endif
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sys/prctl.h>
+#ifndef PR_SCHED_CORE
+#define PR_SCHED_CORE 62
+#endif
+#ifndef PR_SCHED_CORE_GET
+#define PR_SCHED_CORE_GET 0
+#endif
+#ifndef PR_SCHED_CORE_SHARE_FROM
+#define PR_SCHED_CORE_SHARE_FROM 3
+#endif
+#ifndef PR_SCHED_CORE_SCOPE_THREAD
+#define PR_SCHED_CORE_SCOPE_THREAD 0
+#endif
+#endif
+
 #include <atomic>
+#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -777,6 +794,17 @@ void SubProcess::SetSignalMask(const sigset_t* sigmask) {
   set_sigmask_ = true;
 }
 
+void SubProcess::SetCoreSchedShareFrom(pid_t from_tid, pid_t reset_tid) {
+  CHECK(!running()) << "SetCoreSchedShareFrom called while running.";
+#if defined(__linux__) && !defined(__ANDROID__)
+  core_sched_from_tid_ = from_tid > 0 ? from_tid : 0;
+  core_sched_reset_tid_ = reset_tid > 0 ? reset_tid : 0;
+#else
+  (void)from_tid;
+  (void)reset_tid;
+#endif
+}
+
 // Called before Start().
 void SubProcess::FreeCommand() {
   if (argv_ != nullptr) {
@@ -1470,6 +1498,7 @@ void SubProcess::ForkAndExec(bool* success) {
   reported_not_running_ = false;
   subproc_mu.unlock();
   exit_status_ = kExecFailed;
+  core_sched_errno_ = 0;
   finish_time_ = absl::UnixEpoch();
   start_time_ = absl::Now();
 
@@ -1639,69 +1668,163 @@ void SubProcess::ForkAndExec(bool* success) {
                << "of this error.";
   }
 
-  switch (method) {
-    case CLONE: {
-      void* ptls = nullptr;
-      // NOTE: CLONE_UNTRACED actually breaks strace for the child.
-      int flags = CLONE_UNTRACED | SIGCHLD | CLONE_VM;
+  void* ptls = nullptr;
+  int clone_flags = 0;
+#if defined(__GLIBC__) && !defined(GOOGLE_LIBC_IS_LLVM_LIBC) && \
+    defined(__i386__)
+  struct user_desc u_info;
+#endif
+  if (method == CLONE) {
+    // NOTE: CLONE_UNTRACED actually breaks strace for the child.
+    clone_flags = CLONE_UNTRACED | SIGCHLD | CLONE_VM;
 
 #if defined(__GLIBC__) && !defined(GOOGLE_LIBC_IS_LLVM_LIBC)
-      // This is a gross hack. See http://b/2916327 for discussion of
-      // the problem, and other approaches that were attempted.
-      //
-      // In order to prevent a race in dynamic linker during lazy PLT symbol
-      // resolution, we set up a new "empty" TLS area for the thread we are
-      // about to clone.
-      // This is not how a real pthread_create would have set it up, but
-      // is sufficient to fool eglibc-2.11.1. More precise set up may be
-      // required for future glibc versions.
-      memset(tls, 0, sizeof(tls));
-      flags |= CLONE_SETTLS;
+    // This is a gross hack. See http://b/2916327 for discussion of
+    // the problem, and other approaches that were attempted.
+    //
+    // In order to prevent a race in dynamic linker during lazy PLT symbol
+    // resolution, we set up a new "empty" TLS area for the thread we are
+    // about to clone.
+    // This is not how a real pthread_create would have set it up, but
+    // is sufficient to fool eglibc-2.11.1. More precise set up may be
+    // required for future glibc versions.
+    memset(tls, 0, sizeof(tls));
+    clone_flags |= CLONE_SETTLS;
 
-      // http://b/8386821. Thread-local variables are accessed at relative
-      // (negative) offsets from tls[0]. Make it point into the middle of
-      // tls[], so both positive and negative offsets work. Keep 16-byte
-      // alignment.
-      // Note: this is fragile, and will break if there are too many TLS
-      // variables.
-      *(reinterpret_cast<char**>(tls)) =
-          tls + (((sizeof(tls) / 2) + 15) & ~static_cast<intptr_t>(15));
+    // http://b/8386821. Thread-local variables are accessed at relative
+    // (negative) offsets from tls[0]. Make it point into the middle of
+    // tls[], so both positive and negative offsets work. Keep 16-byte
+    // alignment.
+    // Note: this is fragile, and will break if there are too many TLS
+    // variables.
+    *(reinterpret_cast<char**>(tls)) =
+        tls + (((sizeof(tls) / 2) + 15) & ~static_cast<intptr_t>(15));
 
 #if defined(__i386__)
-      struct user_desc u_info;
-      // Get %gs from current thread.
-      __asm__ __volatile__("movl %%gs, %0" : "=q"(u_info.entry_number));
-      u_info.entry_number >>= 3;  // Discard GDT part.
-      // Copy thread_area from current thread.
-      CHECK_ERR(sys_get_thread_area(&u_info));
-      u_info.base_addr = (unsigned int)tls;
-      ptls = &u_info;
+    // Get %gs from current thread.
+    __asm__ __volatile__("movl %%gs, %0" : "=q"(u_info.entry_number));
+    u_info.entry_number >>= 3;  // Discard GDT part.
+    // Copy thread_area from current thread.
+    CHECK_ERR(sys_get_thread_area(&u_info));
+    u_info.base_addr = (unsigned int)tls;
+    ptls = &u_info;
 #elif defined(__x86_64__)
-      ptls = tls;
+    ptls = tls;
 #elif defined(__arm__)
 #ifdef __ARM_EABI__
-      ptls = __aeabi_read_tp();
+    ptls = __aeabi_read_tp();
 #else
 #error TLS access is only implemented for EABI on ARM.
 #endif
 #elif defined(__powerpc64__)
-      // TLS is actually ignored in clone() by the PowerPC kernel.
-      __asm__ __volatile__("mr %0, 13" : "=r"(ptls) : :);
+    // TLS is actually ignored in clone() by the PowerPC kernel.
+    __asm__ __volatile__("mr %0, 13" : "=r"(ptls) : :);
 #elif defined(__aarch64__)
-      __asm__ __volatile__("mrs %0, tpidr_el0" : "=r"(ptls) : :);
+    __asm__ __volatile__("mrs %0, tpidr_el0" : "=r"(ptls) : :);
 #elif defined(__riscv)
-      // As of 2026-08, this code path is actually never taken as the method is
-      // set to FORK for __riscv above regardless of flags. We still need to
-      // implement this branch for the latest clang to not error out.
-      __asm__ __volatile__("mv %0, tp" : "=r"(ptls) : :);
+    // As of 2026-08, this code path is actually never taken as the method is
+    // set to FORK for __riscv above regardless of flags. We still need to
+    // implement this branch for the latest clang to not error out.
+    __asm__ __volatile__("mv %0, tp" : "=r"(ptls) : :);
 #else
 #error Do not know how to pass TLS on this architecture
 #endif
 #endif
-      pid = lss_clone(CloneFnc, &stack[sizeof(stack)], flags, &args, nullptr,
-                      ptls, nullptr, &clone_errno);
-      break;
+  } else if (method != FORK) {
+    LOG(FATAL) << "Unhandled fork method";
+  }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+  bool core_sched_pulled = false;
+  pid_t effective_reset_tid = 0;
+  alignas(8) uint64_t reset_cookie = 0;
+  if (core_sched_from_tid_ > 0) {
+    int tid_errno = 0;
+    const pid_t current_tid = lss_gettid(&tid_errno);
+    effective_reset_tid =
+        core_sched_reset_tid_ > 0 ? core_sched_reset_tid_ : args.ppid;
+    int pull_errno = 0;
+    const char* fail_reason = nullptr;
+    alignas(8) uint64_t orig_cookie = 0;
+    alignas(8) uint64_t from_cookie = 0;
+    if (current_tid <= 0 || effective_reset_tid == current_tid) {
+      pull_errno = EINVAL;
+      fail_reason =
+          "SetCoreSchedShareFrom requires reset_tid distinct from calling "
+          "thread";
+    } else if (effective_reset_tid == core_sched_from_tid_) {
+      pull_errno = EINVAL;
+      fail_reason =
+          "SetCoreSchedShareFrom requires reset_tid distinct from from_tid";
+    } else if (lss_prctl(PR_SCHED_CORE, PR_SCHED_CORE_GET, 0,
+                         PR_SCHED_CORE_SCOPE_THREAD,
+                         reinterpret_cast<uintptr_t>(&orig_cookie),
+                         &pull_errno) < 0) {
+      fail_reason = "prctl(PR_SCHED_CORE_GET, self) failed";
+    } else if (lss_prctl(PR_SCHED_CORE, PR_SCHED_CORE_GET,
+                         static_cast<uintptr_t>(effective_reset_tid),
+                         PR_SCHED_CORE_SCOPE_THREAD,
+                         reinterpret_cast<uintptr_t>(&reset_cookie),
+                         &pull_errno) < 0) {
+      fail_reason = "prctl(PR_SCHED_CORE_GET, reset_tid) failed";
+    } else if (reset_cookie != orig_cookie) {
+      pull_errno = EINVAL;
+      fail_reason =
+          "SetCoreSchedShareFrom reset_tid cookie does not match baseline";
+    } else if (reset_cookie != 0 &&
+               lss_prctl(PR_SCHED_CORE, PR_SCHED_CORE_GET,
+                         static_cast<uintptr_t>(core_sched_from_tid_),
+                         PR_SCHED_CORE_SCOPE_THREAD,
+                         reinterpret_cast<uintptr_t>(&from_cookie),
+                         &pull_errno) < 0) {
+      fail_reason = "prctl(PR_SCHED_CORE_GET, from_tid) failed";
+    } else if (reset_cookie != 0 && from_cookie == reset_cookie) {
+      pull_errno = EINVAL;
+      fail_reason =
+          "SetCoreSchedShareFrom reset_tid shares non-zero cookie with "
+          "from_tid";
+    } else if (lss_prctl(PR_SCHED_CORE, PR_SCHED_CORE_SHARE_FROM,
+                         static_cast<uintptr_t>(core_sched_from_tid_),
+                         PR_SCHED_CORE_SCOPE_THREAD, 0, &pull_errno) == 0) {
+      core_sched_pulled = true;
+    } else {
+      fail_reason = "prctl(PR_SCHED_CORE_SHARE_FROM) failed";
     }
+    if (!core_sched_pulled) {
+      core_sched_errno_ = pull_errno;
+      if (pull_errno != ENODEV) {
+        sys_sigprocmask(
+            SIG_SETMASK,
+            reinterpret_cast<struct kernel_sigset_t*>(&args.old_signals),
+            nullptr);
+        for (int fd : action_close) {
+          sys_close(fd);
+        }
+        for (int i = CHAN_STDIN; i < num_chan(); i++) {
+          set_fd_[i] = -1;
+        }
+        close(pair[0]);
+        close(pair[1]);
+        child_to_parent_fd_ = -1;
+        child_buffers_.reset();
+        error_text_ =
+            absl::StrCat(fail_reason, ": ", base::StrError(pull_errno));
+        LOG(ERROR) << error_text_ << " (from_tid=" << core_sched_from_tid_
+                   << ", reset_tid=" << effective_reset_tid
+                   << ", current_tid=" << current_tid
+                   << ", errno=" << pull_errno << ")";
+        errno = pull_errno;
+        return;
+      }
+    }
+  }
+#endif
+
+  switch (method) {
+    case CLONE:
+      pid = lss_clone(CloneFnc, &stack[sizeof(stack)], clone_flags, &args,
+                      nullptr, ptls, nullptr, &clone_errno);
+      break;
     case FORK:
       if ((pid = lss_fork(&clone_errno)) == 0) {
         ForkedChild(&args);
@@ -1713,6 +1836,44 @@ void SubProcess::ForkAndExec(bool* success) {
     default:
       LOG(FATAL) << "Unhandled fork method";
   }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+  if (pid != 0 && core_sched_pulled) {
+    TEST_AfterForkBeforeCoreSchedReset();
+    int reset_errno = 0;
+    const int reset_rc = lss_prctl(PR_SCHED_CORE, PR_SCHED_CORE_SHARE_FROM,
+                                   static_cast<uintptr_t>(effective_reset_tid),
+                                   PR_SCHED_CORE_SCOPE_THREAD, 0, &reset_errno);
+    alignas(8) uint64_t after_cookie = 0;
+    int verify_errno = 0;
+    const int verify_rc =
+        reset_rc == 0 ? lss_prctl(PR_SCHED_CORE, PR_SCHED_CORE_GET, 0,
+                                  PR_SCHED_CORE_SCOPE_THREAD,
+                                  reinterpret_cast<uintptr_t>(&after_cookie),
+                                  &verify_errno)
+                      : -1;
+    if (reset_rc < 0 || verify_rc < 0 || after_cookie != reset_cookie) {
+      if (pid > 0) {
+        int child_kill_errno = 0;
+        lss_kill(pid, SIGKILL, &child_kill_errno);
+      }
+      ABSL_RAW_LOG(
+          ERROR,
+          "Failed to reset parent core scheduling cookie after fork/clone "
+          "(reset_tid=%d, reset_errno=%d, verify_errno=%d, "
+          "expected_cookie=%" PRIu64 ", actual_cookie=%" PRIu64
+          "); terminating process to prevent tenant cookie leak.",
+          static_cast<int>(effective_reset_tid), reset_errno, verify_errno,
+          reset_cookie, after_cookie);
+      int kill_errno = 0;
+      lss_kill(args.ppid, SIGKILL, &kill_errno);
+      for (;;) {
+        int exit_errno = 0;
+        lss_exit_group(1, &exit_errno);
+      }
+    }
+  }
+#endif
 
   // Unblock signals in parent
   if (pid != 0) {
