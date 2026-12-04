@@ -20,12 +20,17 @@
 
 #include "gloop/util/random/shared_bit_gen.h"
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <random>
+#include <vector>
 
 #include "absl/random/distributions.h"
 #include "absl/random/random.h"
 #include "benchmark/benchmark.h"
+#include "gloop/thread/thread.h"
+#include "gloop/thread/thread_options.h"
 #include "gtest/gtest.h"
 
 namespace util_random {
@@ -58,6 +63,34 @@ TEST(SharedBitGenTest, InsecureBitGen) {
   absl::Uniform(bitgen, 0.5, 0.7);
   absl::Poisson<uint32_t>(bitgen);
   absl::Exponential<float>(bitgen);
+}
+
+TEST(SharedBitGenTest, ConcurrentGeneration) {
+  constexpr int kNumThreads = 8;
+  constexpr int kIterations = 1000;
+  thread::Options options;
+  options.set_joinable(true);
+  std::vector<std::unique_ptr<::ClosureThread>> threads;
+  threads.reserve(kNumThreads);
+  std::atomic<uint64_t> checksum{0};
+  for (int t = 0; t < kNumThreads; ++t) {
+    threads.push_back(std::make_unique<::ClosureThread>(
+        options, "shared_bit_gen_worker", [&checksum] {
+          SharedBitGen bitgen;
+          SharedInsecureBitGen insecure_bitgen;
+          uint64_t local = 0;
+          for (int i = 0; i < kIterations; ++i) {
+            local ^= bitgen();
+            local ^= insecure_bitgen();
+          }
+          checksum.fetch_xor(local, std::memory_order_relaxed);
+        }));
+    threads.back()->Start();
+  }
+  for (std::unique_ptr<::ClosureThread>& thread : threads) {
+    thread->Join();
+  }
+  EXPECT_NE(checksum.load(std::memory_order_relaxed), 0u);
 }
 
 template <typename Engine, typename Dist, typename... Args>

@@ -237,7 +237,7 @@ cc_library(
     hdrs = ["shared_bit_gen.h"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "//gloop/concurrent/percpu:object",
+        "//gloop/concurrent/percpu:vcpu_striped_object",
         "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/random",
     ],
@@ -249,6 +249,7 @@ cc_test(
     deps = [
         ":shared_bit_gen",
         "//gloop:gloop_test_main",
+        "//gloop/thread",
         "@abseil-cpp//absl/random",
         "@abseil-cpp//absl/random:distributions",
         "@google_benchmark//:benchmark",
