@@ -198,10 +198,27 @@ TEST(TracingCore, DISABLED_AbslNotification) {
   EXPECT_CALL(mock, OnTraceObserved(barrier_id, Eq("absl::Notification")));
   EXPECT_TRUE(notification.HasBeenNotified());
 
-  // Signaled --> barrier_id
-  EXPECT_CALL(mock, OnTraceWait(barrier_id, Eq("absl::Notification")));
-  EXPECT_CALL(mock, OnTraceContinue(barrier_id));
+  // Already signaled --> OnTraceObserved.
+  EXPECT_CALL(mock, OnTraceObserved(barrier_id, Eq("absl::Notification")));
   notification.WaitForNotification();
+
+  EXPECT_CALL(mock, OnTraceObserved(barrier_id, Eq("absl::Notification")));
+  EXPECT_TRUE(
+      notification.WaitForNotificationWithTimeout(absl::ZeroDuration()));
+
+  EXPECT_CALL(mock, OnTraceObserved(barrier_id, Eq("absl::Notification")));
+  EXPECT_TRUE(
+      notification.WaitForNotificationWithDeadline(absl::InfinitePast()));
+
+  // Blocking wait signaled while waiting --> barrier_id.
+  absl::Notification blocking_notification;
+  auto blocking_barrier_id = ToBarrierId(&blocking_notification);
+  EXPECT_CALL(mock, OnTraceWait(blocking_barrier_id, Eq("absl::Notification")))
+      .WillOnce([&] { blocking_notification.Notify(); });
+  EXPECT_CALL(mock,
+              OnTraceSignal(blocking_barrier_id, Eq("absl::Notification")));
+  EXPECT_CALL(mock, OnTraceContinue(blocking_barrier_id));
+  blocking_notification.WaitForNotification();
 }
 
 TEST(TracingCore, AbslNotificationObserveNotNotified) {
