@@ -118,6 +118,10 @@ class MockTracer : public Tracer {
                const ::google::protobuf::Message&, absl::Time,
                perftools::tracing::TraceSourceLocation),
               (override));
+  MOCK_METHOD(void, WriteLazyAnnotationImpl,
+              (LazyAnnotationOptions options,
+               LazyAnnotationBodyWriter body_writer),
+              (override));
 
   MOCK_METHOD(void, NotifyTraceConsumers, (), (override));
   MOCK_METHOD(void, OnRefCountZero, (), (override));
