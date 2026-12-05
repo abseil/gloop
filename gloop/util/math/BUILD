@@ -86,6 +86,7 @@ cc_library(
     hdrs = ["kendalls-tau.h"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "//gloop/util/gtl:c_memcpy",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/container:fixed_array",
         "@abseil-cpp//absl/log:check",
