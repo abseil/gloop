@@ -42,6 +42,7 @@
 #endif
 
 #include <atomic>
+#include <cinttypes>
 #include <cstdint>
 #include <set>
 #include <string>
@@ -492,8 +493,8 @@ static uint64_t PhysicalMemInternal() {
   GlobalMemoryStatus(&stat);
   return stat.dwTotalPhys;
 #else
-  long physical_pages;
-  long physical_page_size = sysconf(_SC_PAGE_SIZE);
+  int64_t physical_pages;
+  int64_t physical_page_size = sysconf(_SC_PAGE_SIZE);
 
   if (physical_page_size <= 0) {
     BASE_SYSINFO_LOG_FIRST_N(
@@ -502,9 +503,9 @@ static uint64_t PhysicalMemInternal() {
   }
 
 #if defined __linux__
-  long long totalK;
+  int64_t totalK;
   ABSL_INTERNAL_CHECK(
-      ReadProcKeyword("/proc/meminfo", 0, "MemTotal:", "%lld", &totalK),
+      ReadProcKeyword("/proc/meminfo", 0, "MemTotal:", "%" SCNd64, &totalK),
       "Could not query total memory");
   physical_pages = totalK * 1024 / physical_page_size;
 #else
@@ -757,7 +758,7 @@ double SystemLoadAverageForTimeRange(SystemLoadAverageTimeRange which) {
 #define LOAD_FRAC(x) LOAD_INT(((x) & ((1 << FSHIFT) - 1)) * 100)
 
   if (sysinfo(&loadavg) == 0) {
-    unsigned long load1 = loadavg.loads[which];
+    uint64_t load1 = loadavg.loads[which];
     double usage = LOAD_INT(load1) + LOAD_FRAC(load1) / 100.0;
     return usage;
   } else {

@@ -127,10 +127,10 @@ std::string SplitOneStringToken(const char** source, const char* delim) {
 //   Mainly a stringified wrapper around strtol/strtoul/strtod
 // ----------------------------------------------------------------------
 // Curried functions for the macro below
-static inline long strto32_0(const char* source, char** end) {
+static inline int32_t strto32_0(const char* source, char** end) {
   return strto32(source, end, 0);
 }
-static inline unsigned long strtou32_0(const char* source, char** end) {
+static inline uint32_t strtou32_0(const char* source, char** end) {
   return strtou32(source, end, 0);
 }
 static inline int64_t strto64_0(const char* source, char** end) {
@@ -139,10 +139,10 @@ static inline int64_t strto64_0(const char* source, char** end) {
 static inline uint64_t strtou64_0(const char* source, char** end) {
   return strtou64(source, end, 0);
 }
-static inline long strto32_10(const char* source, char** end) {
+static inline int32_t strto32_10(const char* source, char** end) {
   return strto32(source, end, 10);
 }
-static inline unsigned long strtou32_10(const char* source, char** end) {
+static inline uint32_t strtou32_10(const char* source, char** end) {
   return strtou32(source, end, 10);
 }
 static inline int64_t strto64_10(const char* source, char** end) {

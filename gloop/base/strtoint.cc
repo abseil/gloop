@@ -38,7 +38,8 @@
 int32_t strto32_adapter(const char* nptr, char** endptr, int base) {
   const int saved_errno = errno;
   errno = 0;
-  const long result = strtol(nptr, endptr, base);
+  const int64_t result =
+      strtol(nptr, endptr, base);  // NOLINT(runtime/deprecated_fn)
   if (errno == ERANGE && result == LONG_MIN) {
     return std::numeric_limits<int32_t>::min();
   } else if (errno == ERANGE && result == LONG_MAX) {
@@ -57,7 +58,8 @@ int32_t strto32_adapter(const char* nptr, char** endptr, int base) {
 uint32_t strtou32_adapter(const char* nptr, char** endptr, int base) {
   const int saved_errno = errno;
   errno = 0;
-  const unsigned long result = strtoul(nptr, endptr, base);
+  const uint64_t result =
+      strtoul(nptr, endptr, base);  // NOLINT(runtime/deprecated_fn)
   if (errno == ERANGE && result == ULONG_MAX) {
     return std::numeric_limits<uint32_t>::max();
   } else if (errno == 0 && result > std::numeric_limits<uint32_t>::max()) {
