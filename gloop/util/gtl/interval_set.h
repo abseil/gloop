@@ -85,6 +85,7 @@
 #include "absl/container/btree_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/numeric/bits.h"
 #include "absl/types/span.h"
 #include "gloop/util/gtl/container_logging.h"
 #include "gloop/util/gtl/heterogeneous_lookup.h"
@@ -447,6 +448,19 @@ class IntervalSet {
   // invoked for debug builds (via DCHECK).
   bool Valid() const;
 
+  // Caps sequential increments in FindNextIntersectingPairImpl() at
+  // O(log(set_size)) before falling back to LowerBound(), keeping O(m + n)
+  // worst-case traversal while skipping wide unmatched gaps in O(log n).
+  static size_t LinearScanLimit(size_t set_size) {
+    return static_cast<size_t>(absl::bit_width(set_size));
+  }
+
+  // Advances `it` to the first interval whose limit() is greater than
+  // `target_start` (or end()), switching to LowerBound() after
+  // `linear_scan_limit` increments.
+  const_iterator AdvanceToCandidate(const_iterator it, const T& target_start,
+                                    size_t linear_scan_limit) const;
+
   // Finds the first interval that potentially intersects 'other'.
   const_iterator FindIntersectionCandidate(const IntervalSet& other) const;
 
@@ -481,7 +495,7 @@ class IntervalSet {
     return FindNextIntersectingPairImpl(
         this, other, mine, theirs,
         [](IntervalSet* x, const_iterator from, const_iterator to) {
-          return x->intervals_.erase(from, to);
+          return from == to ? to : x->intervals_.erase(from, to);
         });
   }
 
@@ -792,6 +806,22 @@ IntervalSet<T, Allocator>::FindIntersectionCandidate(
 }
 
 template <typename T, typename Allocator>
+typename IntervalSet<T, Allocator>::const_iterator
+IntervalSet<T, Allocator>::AdvanceToCandidate(const_iterator it,
+                                              const T& target_start,
+                                              size_t linear_scan_limit) const {
+  size_t steps = 0;
+  while (it != intervals_.end() && it->limit() <= target_start) {
+    if (steps == linear_scan_limit) {
+      return LowerBound(target_start);
+    }
+    ++it;
+    ++steps;
+  }
+  return it;
+}
+
+template <typename T, typename Allocator>
 template <typename X, typename Func>
 bool IntervalSet<T, Allocator>::FindNextIntersectingPairImpl(
     X* x, const IntervalSet& y, const_iterator* mine, const_iterator* theirs,
@@ -800,29 +830,28 @@ bool IntervalSet<T, Allocator>::FindNextIntersectingPairImpl(
   if ((*mine == x->intervals_.end()) || (*theirs == y.intervals_.end())) {
     return false;
   }
-  while (!(**mine).Intersects(**theirs)) {
+  if ((**mine).Intersects(**theirs)) {
+    return true;
+  }
+  const size_t x_scan_limit = LinearScanLimit(x->size());
+  const size_t y_scan_limit = LinearScanLimit(y.size());
+  do {
     const_iterator erase_first = *mine;
     // Skip over intervals in 'mine' that don't reach 'theirs'.
-    while (*mine != x->intervals_.end() &&
-           (**mine).limit() <= (**theirs).start()) {
-      ++(*mine);
-    }
+    *mine = x->AdvanceToCandidate(*mine, (**theirs).start(), x_scan_limit);
     *mine = on_hole(x, erase_first, *mine);
     // We're done if the end of intervals_ is reached.
     if (*mine == x->intervals_.end()) {
       return false;
     }
     // Skip over intervals 'theirs' that don't reach 'mine'.
-    while (*theirs != y.intervals_.end() &&
-           (**theirs).limit() <= (**mine).start()) {
-      ++(*theirs);
-    }
+    *theirs = y.AdvanceToCandidate(*theirs, (**mine).start(), y_scan_limit);
     // If the end of other.intervals_ is reached, we're done.
     if (*theirs == y.intervals_.end()) {
       *mine = on_hole(x, *mine, x->intervals_.end());
       return false;
     }
-  }
+  } while (!(**mine).Intersects(**theirs));
   return true;
 }
 
@@ -846,7 +875,7 @@ void IntervalSet<T, Allocator>::Intersection(const IntervalSet& other) {
   const_iterator mine = FindIntersectionCandidate(other);
   // Remove any intervals that cannot possibly intersect with other.intervals_.
   mine = intervals_.erase(intervals_.begin(), mine);
-  const_iterator theirs = other.FindIntersectionCandidate(*this);
+  const_iterator theirs = other.FindIntersectionCandidate(*mine);
 
   while (FindNextIntersectingPairAndEraseHoles(other, &mine, &theirs)) {
     // OK, *mine and *theirs intersect.  Now, we find the largest
@@ -960,7 +989,7 @@ void IntervalSet<T, Allocator>::Difference(const IntervalSet& other) {
   if (mine == intervals_.end()) {
     return;
   }
-  const_iterator theirs = other.FindIntersectionCandidate(*this);
+  const_iterator theirs = other.FindIntersectionCandidate(*mine);
   while (FindNextIntersectingPair(other, &mine, &theirs)) {
     // At this point *mine and *theirs overlap.  Replace mine with the possibly
     // two intervals that are the difference between mine and theirs.

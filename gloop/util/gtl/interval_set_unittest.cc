@@ -979,6 +979,109 @@ TEST_F(IntervalSetTest, IntervalSetDifference) {
   EXPECT_TRUE(is.empty());
 }
 
+TEST(IntervalSetOpsTest, SparseGapSkippingEdgeCases) {
+  constexpr int kLargeCount = 200;
+  IntervalSet<int> large;
+  for (int i = 0; i < kLargeCount; ++i) {
+    large.Add(10 + 2 * i, 10 + 2 * i + 1);
+  }
+
+  const IntervalSet<int> gaps_only{{11, 12}, {211, 212}, {407, 408}};
+  EXPECT_FALSE(large.Intersects(gaps_only));
+  EXPECT_FALSE(gaps_only.Intersects(large));
+
+  // Early prefix strictly before `large`, plus a hit at the very tail.
+  const IntervalSet<int> early_and_tail{{0, 1}, {408, 409}};
+  EXPECT_TRUE(early_and_tail.Intersects(large));
+  EXPECT_TRUE(large.Intersects(early_and_tail));
+
+  IntervalSet<int> small_diff = early_and_tail;
+  small_diff.Difference(large);
+  EXPECT_EQ(small_diff, IntervalSet<int>({{0, 1}}));
+
+  IntervalSet<int> small_inter = early_and_tail;
+  small_inter.Intersection(large);
+  EXPECT_EQ(small_inter, IntervalSet<int>({{408, 409}}));
+
+  // Subtracting a sparse set from a large receiver removes only matches.
+  IntervalSet<int> large_diff = large;
+  large_diff.Difference(IntervalSet<int>({{10, 11}, {210, 211}, {408, 409}}));
+  EXPECT_EQ(large_diff.size(), kLargeCount - 3);
+  EXPECT_FALSE(large_diff.Contains(10));
+  EXPECT_FALSE(large_diff.Contains(210));
+  EXPECT_FALSE(large_diff.Contains(408));
+  EXPECT_TRUE(large_diff.Contains(212));
+}
+
+TEST(IntervalSetOpsTest, MatchesPointwiseReferenceAcrossSizeRatios) {
+  constexpr int kUniverse = 1200;
+  std::minstd_rand rng(12345);
+  auto make_random = [&](int num_adds, int max_len) {
+    IntervalSet<int> set;
+    std::vector<bool> bits(kUniverse, false);
+    for (int i = 0; i < num_adds; ++i) {
+      const int start = absl::Uniform(rng, 0, kUniverse);
+      const int limit =
+          std::min(kUniverse, start + absl::Uniform(rng, 1, max_len + 1));
+      set.Add(start, limit);
+      std::fill(bits.begin() + start, bits.begin() + limit, true);
+    }
+    return std::pair(std::move(set), std::move(bits));
+  };
+  auto from_bits = [](const std::vector<bool>& bits) {
+    IntervalSet<int> set;
+    int i = 0;
+    while (i < static_cast<int>(bits.size())) {
+      if (!bits[i]) {
+        ++i;
+        continue;
+      }
+      int j = i + 1;
+      while (j < static_cast<int>(bits.size()) && bits[j]) {
+        ++j;
+      }
+      set.Add(i, j);
+      i = j;
+    }
+    return set;
+  };
+
+  constexpr std::pair<int, int> kSizePairs[] = {
+      {0, 100}, {100, 0},  {1, 300},  {300, 1},  {3, 250},
+      {250, 3}, {15, 250}, {250, 15}, {80, 100}, {180, 180},
+  };
+  for (const auto& [left_adds, right_adds] : kSizePairs) {
+    for (const int max_len : {1, 4, 40}) {
+      for (int trial = 0; trial < 5; ++trial) {
+        const auto [left, left_bits] = make_random(left_adds, max_len);
+        const auto [right, right_bits] = make_random(right_adds, max_len);
+
+        std::vector<bool> inter_bits(kUniverse, false);
+        std::vector<bool> diff_bits(kUniverse, false);
+        bool any_overlap = false;
+        for (int p = 0; p < kUniverse; ++p) {
+          inter_bits[p] = left_bits[p] && right_bits[p];
+          diff_bits[p] = left_bits[p] && !right_bits[p];
+          any_overlap = any_overlap || inter_bits[p];
+        }
+        const IntervalSet<int> expected_inter = from_bits(inter_bits);
+        const IntervalSet<int> expected_diff = from_bits(diff_bits);
+
+        EXPECT_EQ(left.Intersects(right), any_overlap);
+        EXPECT_EQ(left.GetIntersection(right), expected_inter);
+
+        IntervalSet<int> actual_inter = left;
+        actual_inter.Intersection(right);
+        EXPECT_EQ(actual_inter, expected_inter);
+
+        IntervalSet<int> actual_diff = left;
+        actual_diff.Difference(right);
+        EXPECT_EQ(actual_diff, expected_diff);
+      }
+    }
+  }
+}
+
 TEST_F(IntervalSetTest, WithoutInterval) {
   IntervalSet<int> one_interval_set{Interval<int>(1, 10)};
   EXPECT_THAT(one_interval_set.Without(Interval<int>(3, 5)),
@@ -1464,6 +1567,127 @@ static void BM_IntersectionIdentical(benchmark::State& state) {
 }
 
 BENCHMARK(BM_IntersectionIdentical)->Range(0, 1 << 23);
+
+static IntervalSet<int> MakeUnitIntervals(int count, int stride,
+                                          int offset = 0) {
+  IntervalSet<int> set;
+  for (int i = 0; i < count; ++i) {
+    set.Add(offset + stride * i, offset + stride * i + 1);
+  }
+  return set;
+}
+
+static void BM_DifferenceLargeMinusSmallSparse(benchmark::State& state) {
+  const int large_size = state.range(0);
+  constexpr int kSmallSize = 16;
+  const int step = large_size / (kSmallSize + 1);
+  IntervalSet<int> large = MakeUnitIntervals(large_size, 2);
+  IntervalSet<int> small;
+  for (int i = 1; i <= kSmallSize; ++i) {
+    // Sits strictly in the gaps of `large`, keeping `large` unchanged.
+    small.Add(2 * i * step + 1, 2 * i * step + 2);
+  }
+
+  for (auto s : state) {
+    large.Difference(small);
+    benchmark::DoNotOptimize(large);
+  }
+}
+
+BENCHMARK(BM_DifferenceLargeMinusSmallSparse)->Arg(1 << 20);
+
+static void BM_DifferenceSmallMinusLargeSpread(benchmark::State& state) {
+  const int large_size = state.range(0);
+  constexpr int kSmallSize = 16;
+  const int step = large_size / (kSmallSize + 1);
+  const IntervalSet<int> large = MakeUnitIntervals(large_size, 2);
+  IntervalSet<int> small;
+  for (int i = 1; i <= kSmallSize; ++i) {
+    small.Add(2 * i * step, 2 * i * step + 1);
+  }
+
+  for (auto s : state) {
+    IntervalSet<int> copy = small;
+    copy.Difference(large);
+    benchmark::DoNotOptimize(copy);
+  }
+}
+
+BENCHMARK(BM_DifferenceSmallMinusLargeSpread)->Arg(1 << 20);
+
+static void BM_DifferenceWithEarlyPrefix(benchmark::State& state) {
+  const int large_size = state.range(0);
+  const IntervalSet<int> large =
+      MakeUnitIntervals(large_size, 2, /*offset=*/10);
+  IntervalSet<int> small;
+  small.Add(0, 1);
+  small.Add(10 + 2 * (large_size - 1), 10 + 2 * (large_size - 1) + 1);
+
+  for (auto s : state) {
+    IntervalSet<int> copy = small;
+    copy.Difference(large);
+    benchmark::DoNotOptimize(copy);
+  }
+}
+
+BENCHMARK(BM_DifferenceWithEarlyPrefix)->Arg(1 << 20);
+
+static void BM_DifferenceStridedDisjoint(benchmark::State& state) {
+  const int large_size = state.range(0);
+  const int gap = state.range(1);
+  IntervalSet<int> large = MakeUnitIntervals(large_size, 2);
+  IntervalSet<int> other;
+  for (int i = 0; i < large_size; i += gap) {
+    other.Add(2 * i + 1, 2 * i + 2);
+  }
+
+  for (auto s : state) {
+    large.Difference(other);
+    benchmark::DoNotOptimize(large);
+  }
+}
+
+BENCHMARK(BM_DifferenceStridedDisjoint)
+    ->ArgPair(1 << 16, 1)
+    ->ArgPair(1 << 16, 17)
+    ->ArgPair(1 << 16, 64);
+
+static void BM_IntersectionSmallAndLargeSpread(benchmark::State& state) {
+  const int large_size = state.range(0);
+  constexpr int kSmallSize = 16;
+  const int step = large_size / (kSmallSize + 1);
+  const IntervalSet<int> large = MakeUnitIntervals(large_size, 2);
+  IntervalSet<int> small;
+  for (int i = 1; i <= kSmallSize; ++i) {
+    small.Add(2 * i * step, 2 * i * step + 1);
+  }
+
+  for (auto s : state) {
+    IntervalSet<int> copy = small;
+    copy.Intersection(large);
+    benchmark::DoNotOptimize(copy);
+  }
+}
+
+BENCHMARK(BM_IntersectionSmallAndLargeSpread)->Arg(1 << 20);
+
+static void BM_IntersectsSpreadDisjoint(benchmark::State& state) {
+  const int large_size = state.range(0);
+  constexpr int kSmallSize = 16;
+  const int step = large_size / (kSmallSize + 1);
+  const IntervalSet<int> large = MakeUnitIntervals(large_size, 2);
+  IntervalSet<int> small;
+  for (int i = 1; i <= kSmallSize; ++i) {
+    small.Add(2 * i * step + 1, 2 * i * step + 2);
+  }
+
+  for (auto s : state) {
+    bool intersects = large.Intersects(small);
+    benchmark::DoNotOptimize(intersects);
+  }
+}
+
+BENCHMARK(BM_IntersectsSpreadDisjoint)->Arg(1 << 20);
 
 constexpr size_t kUnionIntervals = 10000000;
 
