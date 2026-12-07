@@ -25,17 +25,13 @@
 
 #include "absl/base/no_destructor.h"
 #include "absl/random/random.h"
-#include "gloop/concurrent/percpu/vcpu_striped_object.h"
+#include "gloop/concurrent/percpu/object.h"
 
 namespace util_random {
 
 // A thread-safe URBG that is implemented using global shared bit generators.
 // This should be used in any cases where you would otherwise use a
 // mutex-protected absl::BitGen or a transient absl::BitGen.
-//
-// Generator slots are allocated lazily per virtual CPU ID; encountering a new
-// virtual CPU high-water mark may allocate and acquire an absl::Mutex (not
-// async-signal-safe).
 template <typename BitGen>
 class SharedBitGenT {
   static_assert(
@@ -59,9 +55,8 @@ class SharedBitGenT {
   result_type operator()() { return (*PerCpu().get())(); }
 
  private:
-  static concurrent::percpu::VcpuStripedObject<BitGen>& PerCpu() {
-    static absl::NoDestructor<concurrent::percpu::VcpuStripedObject<BitGen>>
-        per_cpu;
+  static concurrent::percpu::PerCpu<BitGen>& PerCpu() {
+    static absl::NoDestructor<concurrent::percpu::PerCpu<BitGen>> per_cpu;
     return *per_cpu;
   }
 };
