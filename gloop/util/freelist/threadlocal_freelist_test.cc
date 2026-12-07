@@ -33,12 +33,11 @@ constexpr int kSize = 15;
 INSTANTIATE_TEST_SUITE_P(
     , FreeListConformanceTest,
     testing::Values(FreeListTestParams{
-        .create_freelist =
-            []() {
-              return std::make_unique<
-                  ThreadLocalFreeList<FreeListConformanceTest::EnsureDeleted>>(
-                  kSize);
-            },
+        .create_freelist = []() {
+          return std::make_unique<
+              ThreadLocalFreeList<FreeListConformanceTest::EnsureDeleted>>(
+              kSize);
+        },
         .size = kSize}));
 
 }  // namespace

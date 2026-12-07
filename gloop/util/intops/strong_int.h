@@ -682,12 +682,12 @@ StrongIntRange<IntType> MakeStrongIntRange(IntType begin, IntType end) {
 //
 // The struct int_type_name ## _tag_ trickery is needed to ensure that a new
 // type is created per type_name.
-#define DEFINE_STRONG_INT_TYPE(type_name, value_type, ...)                  \
-  struct type_name##_strong_int_tag_ {                                      \
-    static constexpr absl::string_view TypeName() { return #type_name; }    \
-  };                                                                        \
-  typedef ::util_intops::StrongInt<type_name##_strong_int_tag_, value_type, \
-                                   ##__VA_ARGS__>                           \
+#define DEFINE_STRONG_INT_TYPE(type_name, value_type, ...)               \
+  struct type_name##_strong_int_tag_ {                                   \
+    static constexpr absl::string_view TypeName() { return #type_name; } \
+  };                                                                     \
+  typedef ::util_intops::StrongInt<type_name##_strong_int_tag_,          \
+                                   value_type, ##__VA_ARGS__>            \
       type_name;
 
 // Allow StrongInt to be used as a key to hashable containers.

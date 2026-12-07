@@ -241,33 +241,6 @@ TEST(HuffCoding, RestoreErrorsZeroLengthSymbol) {
       nullptr);
 }
 
-TEST(HuffCoding, TableDecoderMaxLenCrash) {
-  std::vector<char> code = MakeSampleCode();
-  int len;
-  auto h = absl::WrapUnique(
-      HuffmanCode::SafeRestore(code.data(), code.size(), &len));
-  ASSERT_NE(h, nullptr);
-  TableEncoder te;
-  h->InitializeEncoder(&te);
-
-  TableDecoder<3> td;
-  EXPECT_DEATH_IF_SUPPORTED(td.InitializeFromEncoder(&te),
-                            "enc_length <= maxlen");
-}
-
-TEST(HuffCoding, TableDecoderOverlapDebugCrash) {
-  // "0" is a prefix of "01".
-  TableEncoder te;
-  te.SetTable(2, new uint32_t[2]{1u << 27, (2u << 27) | 2});
-
-  TableDecoder<4> td;
-#ifndef NDEBUG
-  EXPECT_DEATH_IF_SUPPORTED(td.InitializeFromEncoder(&te), "overlap");
-#else
-  td.InitializeFromEncoder(&te);
-#endif
-}
-
 TEST(HuffCoding, TableDecoderEncodingTooLong) {
   // The longest encoding in this code has 4 bits.
   int count[6]{5, 9, 12, 13, 16, 45};

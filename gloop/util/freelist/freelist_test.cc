@@ -55,21 +55,19 @@ INSTANTIATE_TEST_SUITE_P(
           },
           kSize},
          {.test_name = "UnboundedFreeList",
-          .create_freelist =
-              []() {
-                return std::make_unique<UnboundedFreeList<
-                    FreeListConformanceTest::EnsureDeleted>>();
-              },
+          .create_freelist = []() {
+            return std::make_unique<
+                UnboundedFreeList<FreeListConformanceTest::EnsureDeleted>>();
+          },
           .size = kSize,
           .can_be_lazy = true},
          // A freelist with a max_length of 0 is effectively disabled, but
          // should still function properly.
          {.test_name = "ZeroLengthFreeList",
-          .create_freelist =
-              []() {
-                return std::make_unique<
-                    FreeList<FreeListConformanceTest::EnsureDeleted>>(0);
-              },
+          .create_freelist = []() {
+            return std::make_unique<
+                FreeList<FreeListConformanceTest::EnsureDeleted>>(0);
+          },
           .size = 0}}),
     GetTestName);
 

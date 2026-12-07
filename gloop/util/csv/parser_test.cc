@@ -185,31 +185,29 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         MultTableTestCase{
             .name = "SimpleVecRangeBasedLoopFromRawPointer",
-            .make_parser =
-                []() { return Parser(new ArrayByteSource(kMultTable)); },
+            .make_parser = []() {
+              return Parser(new ArrayByteSource(kMultTable));
+            },
         },
         MultTableTestCase{
             .name = "SimpleVecRangeBasedLoop",
-            .make_parser =
-                []() {
-                  return Parser(std::make_unique<ArrayByteSource>(kMultTable));
-                },
+            .make_parser = []() {
+              return Parser(std::make_unique<ArrayByteSource>(kMultTable));
+            },
         },
         MultTableTestCase{
             .name = "ChunkedByteSource",
-            .make_parser =
-                []() {
-                  return Parser(
-                      std::make_unique<MockChunkedByteSource>(kMultTable, 5));
-                },
+            .make_parser = []() {
+              return Parser(
+                  std::make_unique<MockChunkedByteSource>(kMultTable, 5));
+            },
         },
         MultTableTestCase{
             .name = "TabDelimiter",
-            .make_parser =
-                []() {
-                  return Parser(
-                      std::make_unique<ArrayByteSource>(kMultTableTabs), '\t');
-                },
+            .make_parser = []() {
+              return Parser(std::make_unique<ArrayByteSource>(kMultTableTabs),
+                            '\t');
+            },
         }),
     [](const ::testing::TestParamInfo<MultTableTestCase>& info) {
       return info.param.name;

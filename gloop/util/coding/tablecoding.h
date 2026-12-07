@@ -209,18 +209,6 @@ class TableDecoder {
     return absl::OkStatus();
   }
 
-  // Like TryInitializeFromEncoder(), but CHECK-fails if an encoding is longer
-  // than "maxlen", and DCHECK-fails on any other error.
-  ABSL_DEPRECATED("Use TryInitializeFromEncoder instead")
-  void InitializeFromEncoder(const TableEncoder* encoder) {
-    for (int sym = 0; sym <= encoder->MaxSymbol(); sym++) {
-      const uint32_t enc_length = encoder->EncodingLength(sym);
-      CHECK_LE(enc_length, maxlen);
-    }
-    const absl::Status status = TryInitializeFromEncoder(encoder);
-    DCHECK_OK(status);
-  }
-
   // Read the next symbol from "bd" and return it.  If "bd" does
   // not contain any more symbols, returns -1.
   int32_t GetSymbol(BitDecoder* bd) const {
