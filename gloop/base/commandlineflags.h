@@ -114,13 +114,16 @@
 #ifndef THIRD_PARTY_GLOOP_BASE_COMMANDLINEFLAGS_H_
 #define THIRD_PARTY_GLOOP_BASE_COMMANDLINEFLAGS_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <new>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
+#include "absl/base/optimization.h"
 #include "absl/flags/commandlineflag.h"
 #include "absl/flags/config.h"                    // IWYU pragma: keep
 #include "absl/flags/flag.h"                      // IWYU pragma: keep
