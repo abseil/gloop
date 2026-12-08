@@ -815,6 +815,7 @@ bool SubProcess::Start() {
   }
 
 #if defined(ABSL_HAVE_ADDRESS_SANITIZER) ||   \
+    defined(ABSL_HAVE_DATAFLOW_SANITIZER) ||  \
     defined(ABSL_HAVE_HWADDRESS_SANITIZER) || \
     defined(ABSL_HAVE_MEMORY_SANITIZER) ||    \
     defined(ABSL_HAVE_THREAD_SANITIZER) || defined(CONFIG_UBSAN)
@@ -1598,6 +1599,7 @@ void SubProcess::ForkAndExec(bool* success) {
 
   int method = subprocess_fork_method;
 #if defined(ABSL_HAVE_ADDRESS_SANITIZER) ||   \
+    defined(ABSL_HAVE_DATAFLOW_SANITIZER) ||  \
     defined(ABSL_HAVE_HWADDRESS_SANITIZER) || \
     defined(ABSL_HAVE_MEMORY_SANITIZER) ||    \
     defined(ABSL_HAVE_THREAD_SANITIZER) || defined(SAFESTACK_SANITIZER)
