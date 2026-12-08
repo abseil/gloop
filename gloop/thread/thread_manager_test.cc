@@ -23,6 +23,7 @@
 #include "gloop/thread/thread_manager.h"
 
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -30,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -442,9 +444,11 @@ TEST(ThreadManagerTest, Queues) {
   }
 
   int64_t start_ms = absl::ToUnixMillis(absl::Now());
+  // Use a standard, deterministically seeded PRNG instead of rand() so the
+  // initial burst ratio into queue 0 does not depend on the libc PRNG.
+  std::mt19937 rng(/*value=*/1);
   for (int i = 0; i != queue_info[0].expected_calls; i++) {
-    int r = rand();
-    int entry = r % std::size(queue_info);
+    std::size_t entry = rng() % std::size(queue_info);
     queue_info[entry].queue->Schedule(
         util::functional::FromCallback(queue_info[entry].cb.get()));
   }
