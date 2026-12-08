@@ -282,7 +282,7 @@ class ABSL_LOCKABLE CountingMutex {
   // Returns the current CPU id
   static int CpuId();
 
-  // Returns the current CPU of the current thread.
+  // Returns the current CPU of the current thread, or 0 if unavailable.
   static int GetCurrentCpu();
 
   // Tries to obtain (`try_lock = true`) or obtains (`try_lock = false`)
@@ -349,7 +349,7 @@ class ABSL_LOCKABLE CountingMutex {
   bool AwaitCommonSlow(const absl::Condition& cond, const absl::Time* deadline)
       ABSL_NO_THREAD_SAFETY_ANALYSIS;
 
-  // Allocates a handle allowing indexes in the half open range [-2, NumCPUs).
+  // Allocates a handle allowing indexes in the half open range [0, NumCPUs).
   static Handle AllocHandle();
 
   // Frees a previously allocated handle.
@@ -415,7 +415,8 @@ inline int CountingMutex::CpuId() {
 
 inline int CountingMutex::GetCurrentCpu() {
 #ifdef ABSL_HAVE_SCHED_GETCPU
-  return sched_getcpu();
+  const int cpu = sched_getcpu();
+  return cpu < 0 ? 0 : cpu;
 #else
   // TODO: pick TLS random CPU platforms not having getcpu?
   // Alternatively: we don't care about such platforms here.
@@ -441,7 +442,9 @@ bool CountingMutex::RefFast() {
       PERCPU_RSEQ_PROLOGUE(CountingMutex_RefFast, ptr)
 
       // Start
+      //   rseq_cpu = __rseq_abi.cpu_id
       //   percpu_data = percpu_data_
+      //   if rseq_cpu < 0 goto slow_path
       //   ptr = GetPointerAtomic(percpu_data, rseq_cpu)
       //   value = *ptr
       //   if (value & 1) == 0 goto slow_path
@@ -451,6 +454,7 @@ bool CountingMutex::RefFast() {
       PERCPU_RSEQ_LOAD_CPU_ID(ptr)
       "mov   (%[percpu_data_]), %[percpu_data]\n"
       "shl   %[shift], %[ptr]\n"
+      "js    %[slow_path]\n"
       "lea   (%[percpu_data], %[ptr]), %[ptr]\n"
       "mov   (%[ptr]), %[value]\n"
       "test  $1, %[value]\n"
@@ -476,10 +480,12 @@ slow_path:
 
       "4:\n"
       PERCPU_RSEQ_LOAD_CPU_ID(ptr)
+      "tbnz %w[ptr], 31, 7f\n"
       "ldr %[percpu_data], [%[self], %c[percpu_data_]]\n"
       "lsl %[ptr], %[ptr], %c[kRegionShift]\n"
       "ldr %w[value], [%[percpu_data], %[ptr]]\n"
       "tbnz %w[value], 0, 6f\n"
+      "7:\n"
       "b %[slow_path]\n"
       "6:\n"
       "add %w[value], %w[value], %w[delta]\n"
