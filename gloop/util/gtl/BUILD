@@ -1227,7 +1227,6 @@ cc_library(
     srcs = ["message_hasher.cc"],
     hdrs = ["message_hasher.h"],
     deps = [
-        ":c_memcpy",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:fixed_array",
@@ -1242,7 +1241,6 @@ cc_library(
         "@abseil-cpp//absl/strings:cord",
         "@abseil-cpp//absl/strings:resize_and_overwrite",
         "@abseil-cpp//absl/strings:string_view",
-        "@abseil-cpp//absl/types:span",
         "@protobuf//:protobuf_lite",
         "@protobuf//src/google/protobuf/io",
     ],
