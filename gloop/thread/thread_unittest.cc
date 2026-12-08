@@ -2446,6 +2446,139 @@ TEST(ThreadTest, ProcessStackTracesOnGuardBoundedAltStack) {
   ASSERT_EQ(dropped, 0);
   EXPECT_THAT(collector.ThreadIds(), Contains(worker_tids));
 }
+
+// The stack size and usage that a stack trace reports for a thread.
+struct StackUsageSample {
+  bool collected = false;
+  size_t stack_size = 0;
+  size_t stack_usage = 0;
+};
+
+// Checks that a stack trace reports the thread's stack size and usage when the
+// signal handler that collects the trace runs on the thread's alternate signal
+// stack, which is where it runs in binaries that link Go. The test samples a
+// blocked thread twice, with the handler first on the thread's own stack and
+// then on its alternate stack, and expects both samples to report the same
+// stack size and about the same usage.
+TEST(ThreadTest, ProcessStackTracesReportsStackUsageOnAltStack) {
+  if (!ShouldRunSignalTest()) {
+    GTEST_SKIP() << "Skipping signal test; preconditions not met.";
+  }
+
+  // Spawn a worker that installs an alternate signal stack and then blocks, so
+  // that every sample below interrupts it at the same stack depth.
+  const size_t alt_stack_size = GetRequiredAlternateSignalStackSize();
+  absl::Notification started;
+  absl::Notification stop;
+  ThreadCollector::ThreadTids worker_tids;
+  ClosureThread worker([&] {
+    std::vector<uint8_t> alt_stack(alt_stack_size);
+    stack_t alt = {};
+    alt.ss_sp = alt_stack.data();
+    alt.ss_size = alt_stack.size();
+    stack_t old_alt = {};
+
+    // Make alt_stack this thread's alternate signal stack, so that the thread
+    // has one whether or not it was created with one. Put the previous
+    // setting back before returning, because alt_stack is freed then.
+    PCHECK(sigaltstack(&alt, &old_alt) == 0);
+    absl::Cleanup restore_alt = [&] {
+      PCHECK(sigaltstack(&old_alt, nullptr) == 0);
+    };
+
+    // Tell the test which thread to sample, then block until the test is done
+    // sampling.
+    worker_tids = ThreadCollector::ThreadTids(GetTID(), pthread_self());
+    started.Notify();
+    stop.WaitForNotification();
+  });
+
+  worker.SetJoinable(true);
+  worker.Start();
+  absl::Cleanup join_worker = [&] {
+    stop.Notify();
+    worker.Join();
+  };
+  started.WaitForNotification();
+
+  // Initialize RunInThread's signal handler without signaling any thread, so
+  // that the test can choose which stack the handler runs on.
+  Thread_ProcessStackTracesArg warmup_arg;
+  warmup_arg.filter = [](void*, const LiveThread*) { return false; };
+  warmup_arg.per_thread_timeout_ms = kPerThreadTimeoutMs;
+  ASSERT_EQ(Thread_ProcessStackTraces(warmup_arg), 0);
+
+  struct sigaction old_sa = {};
+  ASSERT_EQ(sigaction(GOOGLE_OBSCURE_SIGNAL, nullptr, &old_sa), 0);
+  absl::Cleanup restore_sa = [&] {
+    sigaction(GOOGLE_OBSCURE_SIGNAL, &old_sa, nullptr);
+  };
+
+  // Samples the worker with the signal handler running either on the worker's
+  // own stack or on its alternate stack.
+  auto sample_worker = [&](bool handler_on_alt_stack) {
+    struct sigaction sa = old_sa;
+    if (handler_on_alt_stack) {
+      sa.sa_flags |= SA_ONSTACK;
+    } else {
+      sa.sa_flags &= ~SA_ONSTACK;
+    }
+    PCHECK(sigaction(GOOGLE_OBSCURE_SIGNAL, &sa, nullptr) == 0);
+
+    // Collect a stack trace from the worker only, and record the stack size
+    // and usage that the trace reports.
+    StackUsageSample sample;
+    Thread_ProcessStackTracesArg arg;
+    arg.filter = [](void* filter_arg, const LiveThread* thread) {
+      const auto* target =
+          static_cast<const ThreadCollector::ThreadTids*>(filter_arg);
+      return ThreadCollector::ThreadTids(LiveThread_OS_TID(thread),
+                                         LiveThread_Pthread_TID(thread)) ==
+             *target;
+    };
+    arg.filter_arg = &worker_tids;
+    arg.process_trace = [](void* sample_arg, const LiveThread*,
+                           const StackTrace* trace) {
+      if (trace == nullptr) {
+        // The stack trace fetch timed out.
+        return;
+      }
+      auto* sample = static_cast<StackUsageSample*>(sample_arg);
+      sample->collected = true;
+      sample->stack_size = StackTrace_GetStackSize(trace);
+      sample->stack_usage = StackTrace_GetStackUsage(trace);
+    };
+    arg.process_trace_arg = &sample;
+    arg.per_thread_timeout_ms = kPerThreadTimeoutMs;
+
+    constexpr int kMaxAttempts = 5;
+    for (int attempt = 0; attempt < kMaxAttempts && !sample.collected;
+         ++attempt) {
+      if (Thread_ProcessStackTraces(arg) != 0) {
+        absl::SleepFor(absl::Milliseconds(100));
+      }
+    }
+    return sample;
+  };
+
+  const StackUsageSample on_thread_stack =
+      sample_worker(/*handler_on_alt_stack=*/false);
+  ASSERT_TRUE(on_thread_stack.collected);
+  if (on_thread_stack.stack_size == 0) {
+    GTEST_SKIP() << "Stack traces do not report stack usage on this platform.";
+  }
+  const StackUsageSample on_alt_stack =
+      sample_worker(/*handler_on_alt_stack=*/true);
+  ASSERT_TRUE(on_alt_stack.collected);
+
+  EXPECT_EQ(on_alt_stack.stack_size, on_thread_stack.stack_size);
+  EXPECT_GT(on_alt_stack.stack_usage, 0);
+  // A handler running on the worker's own stack adds its frames to the usage,
+  // and those frames are small enough to fit on the alternate stack.
+  EXPECT_LE(on_alt_stack.stack_usage, on_thread_stack.stack_usage);
+  EXPECT_LE(on_thread_stack.stack_usage - on_alt_stack.stack_usage,
+            alt_stack_size);
+}
 #endif  // defined(__linux__)
 
 }  // namespace

@@ -905,6 +905,36 @@ unsigned int GetPythonGilWaiters() {
   return 0;
 #endif
 }
+
+// Populates stack_size and stack_usage in `trace`, using `trace->uc` if called
+// from alternate stack. Leaves both 0 if the stack size cannot be determined.
+// Async-signal-safe.
+void FillStackSizeUsage(StackTrace* trace) {
+  trace->stack_size = 0;
+  trace->stack_usage = 0;
+#ifdef HAVE_GOOGLE_THREAD_STACK
+  size_t stack_size = GoogleGetThreadStackSize();
+  size_t stack_remaining = GoogleGetThreadStackRemaining();
+
+  const bool running_on_another_stack =
+      stack_remaining == GOOGLE_THREAD_STACK_SIZE_UNKNOWN;
+  if (running_on_another_stack) {
+    size_t stack_low, stack_high;
+    const uintptr_t interrupted_stack_pointer = base::GetSP(&trace->uc);
+    if (GoogleGetThreadStackLowHigh(&stack_low, &stack_high) &&
+        stack_low < interrupted_stack_pointer &&
+        interrupted_stack_pointer < stack_high) {
+      stack_remaining = interrupted_stack_pointer - stack_low;
+    }
+  }
+
+  if (stack_size != GOOGLE_THREAD_STACK_SIZE_UNKNOWN &&
+      stack_remaining != GOOGLE_THREAD_STACK_SIZE_UNKNOWN) {
+    trace->stack_size = stack_size;
+    trace->stack_usage = stack_size - stack_remaining;
+  }
+#endif
+}
 }  // namespace
 
 // 'context' may be nullptr, in which case an all-zero ucontext_t will be used.
@@ -949,17 +979,7 @@ ABSL_ATTRIBUTE_NOINLINE void FillStackTrace(StackTrace* trace,
   ABSL_BLOCK_TAIL_CALL_OPTIMIZATION();
   trace->depth = depth;
 
-  trace->stack_size = 0;
-  trace->stack_usage = 0;
-#ifdef HAVE_GOOGLE_THREAD_STACK
-  size_t stack_size = GoogleGetThreadStackSize();
-  size_t stack_remaining = GoogleGetThreadStackRemaining();
-  if (stack_size != GOOGLE_THREAD_STACK_SIZE_UNKNOWN &&
-      stack_remaining != GOOGLE_THREAD_STACK_SIZE_UNKNOWN) {
-    trace->stack_size = stack_size;
-    trace->stack_usage = stack_size - stack_remaining;
-  }
-#endif
+  FillStackSizeUsage(trace);
 
   trace->thread_status[0] = '\0';
 
