@@ -53,6 +53,12 @@ TEST(MungeOutputTest, NullPtr0x0) {
               Optional(Eq("IDATE TIME__ file.cc:LINE] ptr (nil)")));
 }
 
+TEST(MungeOutputTest, NullPtrLlvmLibc) {
+  EXPECT_THAT(
+      MungeLine("I0218 12:16:00.097585       2 file.cc:49] ptr (nullptr)"),
+      Optional(Eq("IDATE TIME__ file.cc:LINE] ptr (nil)")));
+}
+
 TEST(MungeOutputTest, FlagSaverLine) {
   EXPECT_THAT(MungeLine("I0000 00:00:1497628097.764476 1005820 flag.cc:295] "
                         "Restore saved value of logtostderr: true"),
