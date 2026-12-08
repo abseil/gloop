@@ -326,8 +326,11 @@ class CircularBuffer {
 
   void clear() noexcept(noexcept(
       std::declval<CircularBuffer>().Destroy(std::declval<pointer>()))) {
-    for (size_type i = 0; i < size_; ++i) {
-      Destroy(space_ + logical_to_absolute(i));
+    if constexpr (!std::is_trivially_destructible_v<value_type> ||
+                  !std::is_same_v<allocator_type, std::allocator<value_type>>) {
+      for (size_type i = 0; i < size_; ++i) {
+        Destroy(space_ + logical_to_absolute(i));
+      }
     }
     begin_ = 0;
     size_ = 0;

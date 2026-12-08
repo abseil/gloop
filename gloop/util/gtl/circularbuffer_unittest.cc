@@ -685,6 +685,121 @@ TEST_F(CircularBufferTest, CustomAllocatorSwap) {
   EXPECT_EQ(&cb2.front(), reinterpret_cast<int*>(storage.array.data()));
 }
 
+template <typename T>
+class DestroyTrackingAllocator {
+ public:
+  using value_type = T;
+
+  DestroyTrackingAllocator() : destroy_count_(nullptr) {}
+  explicit DestroyTrackingAllocator(int* destroy_count)
+      : destroy_count_(destroy_count) {}
+
+  T* allocate(size_t n) { return std::allocator<T>{}.allocate(n); }
+  void deallocate(T* p, size_t n) { std::allocator<T>{}.deallocate(p, n); }
+
+  template <typename U>
+  void destroy(U* p) {
+    if (destroy_count_ != nullptr) {
+      ++(*destroy_count_);
+    }
+    p->~U();
+  }
+
+  friend bool operator==(const DestroyTrackingAllocator& lhs,
+                         const DestroyTrackingAllocator& rhs) {
+    return lhs.destroy_count_ == rhs.destroy_count_;
+  }
+  friend bool operator!=(const DestroyTrackingAllocator& lhs,
+                         const DestroyTrackingAllocator& rhs) {
+    return !(lhs == rhs);
+  }
+
+ private:
+  int* destroy_count_;
+};
+
+TEST(CircularBufferClearTest, TrivialTypeResetsWrappedBuffer) {
+  static_assert(std::is_trivially_destructible_v<int>);
+
+  CircularBuffer<int> cb(4);
+  cb.clear();
+  EXPECT_TRUE(cb.empty());
+  EXPECT_EQ(cb.size(), 0);
+  EXPECT_EQ(cb.begin(), cb.end());
+
+  PushBackSequence(&cb, 0, 6);
+  EXPECT_THAT(cb, ElementsAre(2, 3, 4, 5));
+
+  cb.clear();
+  EXPECT_TRUE(cb.empty());
+  EXPECT_EQ(cb.size(), 0);
+  EXPECT_EQ(cb.capacity(), 4);
+  EXPECT_EQ(cb.begin(), cb.end());
+  EXPECT_THAT(cb, ElementsAre());
+
+  cb.push_back(42);
+  cb.push_back(43);
+  EXPECT_THAT(cb, ElementsAre(42, 43));
+}
+
+TEST(CircularBufferClearTest, NonTrivialTypeDestroysExactElementCount) {
+  struct TrackedElement {
+    explicit TrackedElement(int* count) : destroy_count(count) {}
+    ~TrackedElement() { ++(*destroy_count); }
+
+    int* destroy_count;
+  };
+  static_assert(!std::is_trivially_destructible_v<TrackedElement>);
+
+  int destroy_count = 0;
+  {
+    CircularBuffer<TrackedElement> cb(4);
+    for (int i = 0; i < 5; ++i) {
+      cb.emplace_back(&destroy_count);
+    }
+    EXPECT_EQ(destroy_count, 1);
+    EXPECT_EQ(cb.size(), 4);
+
+    cb.clear();
+    EXPECT_EQ(destroy_count, 5);
+    EXPECT_TRUE(cb.empty());
+    EXPECT_EQ(cb.begin(), cb.end());
+
+    cb.clear();
+    EXPECT_EQ(destroy_count, 5);
+
+    cb.emplace_back(&destroy_count);
+    cb.emplace_back(&destroy_count);
+  }
+  EXPECT_EQ(destroy_count, 7);
+}
+
+TEST(CircularBufferClearTest, TrivialTypeWithCustomAllocatorInvokesDestroy) {
+  static_assert(std::is_trivially_destructible_v<int>);
+  static_assert(
+      !std::is_same_v<DestroyTrackingAllocator<int>, std::allocator<int>>);
+
+  int destroy_count = 0;
+  {
+    CircularBuffer<int, DestroyTrackingAllocator<int>> cb(
+        4, DestroyTrackingAllocator<int>(&destroy_count));
+    for (int i = 0; i < 5; ++i) {
+      cb.emplace_back(i);
+    }
+    EXPECT_EQ(destroy_count, 1);
+    EXPECT_THAT(cb, ElementsAre(1, 2, 3, 4));
+
+    cb.clear();
+    EXPECT_EQ(destroy_count, 5);
+    EXPECT_TRUE(cb.empty());
+    EXPECT_EQ(cb.begin(), cb.end());
+
+    cb.emplace_back(10);
+    cb.emplace_back(20);
+  }
+  EXPECT_EQ(destroy_count, 7);
+}
+
 template <size_t size, size_t alignment>
 void TestAligned() {
   using aligned_struct = std::aligned_storage_t<size, alignment>;
@@ -738,6 +853,34 @@ void BM_MoveVector(benchmark::State& state) {
   }
 }
 BENCHMARK(BM_MoveVector);
+
+void BM_CircularBufferClearTriviallyDestructible(benchmark::State& state) {
+  const size_t n = state.range(0);
+  constexpr size_t kBatchSize = 256;
+  std::vector<CircularBuffer<uint64_t>> buffers;
+  buffers.reserve(kBatchSize);
+  for (size_t i = 0; i < kBatchSize; ++i) {
+    buffers.emplace_back(n);
+  }
+  while (state.KeepRunningBatch(kBatchSize)) {
+    state.PauseTiming();
+    for (CircularBuffer<uint64_t>& cb : buffers) {
+      for (size_t i = 0; i < n; ++i) {
+        cb.push_back(i);
+      }
+    }
+    state.ResumeTiming();
+    for (CircularBuffer<uint64_t>& cb : buffers) {
+      cb.clear();
+      benchmark::DoNotOptimize(cb);
+    }
+  }
+}
+BENCHMARK(BM_CircularBufferClearTriviallyDestructible)
+    ->Arg(64)
+    ->Arg(1024)
+    ->Arg(16384)
+    ->MinTime(0.0001);
 
 }  // namespace
 }  // namespace gtl
