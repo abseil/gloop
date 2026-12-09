@@ -39,6 +39,7 @@
 #include "gloop/base/walltime.h"
 #include "gloop/perftools/tracing/mock_trace_event_listener.h"
 #include "gloop/perftools/tracing/string_label.h"
+#include "gloop/perftools/tracing/tracing.h"
 #include "gloop/perftools/tracing/tracing_base.h"
 #include "gloop/perftools/tracing/with_trace_event_listener.h"
 #include "gloop/thread/fiber/fiber-internal.h"

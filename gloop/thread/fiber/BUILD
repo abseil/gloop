@@ -688,6 +688,7 @@ cc_library(
         "//gloop/base:cancellation_coloring",
         "//gloop/base:context",
         "//gloop/base:walltime",
+        "//gloop/perftools/tracing",
         "//gloop/perftools/tracing:mock_trace_event_listener",
         "//gloop/perftools/tracing:tracing_base",
         "//gloop/perftools/tracing:with_trace_event_listener",
