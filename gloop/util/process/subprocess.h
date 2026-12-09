@@ -486,6 +486,13 @@ class SubProcess {
   //  Return a useful string describing why the child failed
   virtual std::string error_text() const { return error_text_; }
 
+  // Returns the errno from pre-pull validation, PR_SCHED_CORE_GET, or
+  // PR_SCHED_CORE_SHARE_FROM during the most recent Start() attempt, or 0 if
+  // not configured, succeeded, or Start() failed before core-scheduling setup.
+  // On Linux hosts without SMT, Start() succeeds with
+  // core_sched_errno() == ENODEV.
+  int core_sched_errno() const { return core_sched_errno_; }
+
   //  Return true if the process exited successfully
   //  (zero return code, no signal).
   virtual inline bool exit_normal() const { return exit_status() == 0; }
@@ -712,6 +719,28 @@ class SubProcess {
 #ifdef PR_SET_THP_DISABLE
   virtual void SetDisableThp() { disable_thp_ = true; }
 #endif
+
+  // Pulls `from_tid`'s Linux core-scheduling cookie onto the calling thread
+  // across the clone/fork syscall in Start() so the child inherits it
+  // atomically, then resets the calling thread's cookie from `reset_tid`
+  // (defaulting to getpid() when `reset_tid <= 0`, with no fallback if an
+  // explicit `reset_tid > 0` fails) and verifies post-reset restoration. The
+  // effective reset thread must be distinct from both the calling thread and
+  // `from_tid`, must be accessible via PR_SCHED_CORE_GET before forking, and
+  // must hold the calling thread's current baseline cookie; otherwise Start()
+  // aborts before forking with core_sched_errno() set. Both `from_tid` and the
+  // effective reset thread (including getpid() when `reset_tid <= 0`) must
+  // remain alive across Start() to prevent TID recycling on `from_tid` or
+  // reset failure, and the effective reset thread's cookie must not change
+  // concurrently during Start() (for example, the main thread must not call
+  // SetCoreSchedShareFrom() concurrently while other threads default
+  // `reset_tid <= 0`). If the post-fork parent reset or verification fails,
+  // the spawned child (if any) is killed and the process is terminated with
+  // SIGKILL to prevent leaking the shared cookie. The setting persists across
+  // reused Start() calls until cleared with `from_tid <= 0`. Supported only on
+  // Linux (excluding Android); no-op on other platforms or when
+  // `from_tid <= 0`. Must not be called while running.
+  void SetCoreSchedShareFrom(pid_t from_tid, pid_t reset_tid);
 
   // SetProgram()
   //    Set up a program and argument list for execution, with the full
@@ -1237,6 +1266,7 @@ class SubProcess {
   virtual void TEST_AfterForkBeforeExecEarly(int child_to_parent_fd) {}
   virtual void TEST_AfterForkBeforeExecLate(int child_to_parent_fd) {}
   virtual void TEST_AfterForkBeforeSetParentDeathSignal() {}
+  virtual void TEST_AfterForkBeforeCoreSchedReset() {}
 
  private:
   //  Sequence of events at process exit
@@ -1491,6 +1521,12 @@ class SubProcess {
 
   // child logs before execve subprocess.
   bool child_setup_logs_enabled_;
+
+#if defined(__linux__) && !defined(__ANDROID__)
+  pid_t core_sched_from_tid_ = 0;
+  pid_t core_sched_reset_tid_ = 0;
+#endif
+  int core_sched_errno_ = 0;
 };
 
 #endif  // THIRD_PARTY_GLOOP_UTIL_PROCESS_SUBPROCESS_H_
