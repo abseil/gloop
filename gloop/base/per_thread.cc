@@ -45,7 +45,8 @@
 
 // We maintain a cache of stack page frame numbers to
 // per-thread data arrays.
-PerThread::CacheEntry PerThread::per_thread_cache[kTotalCacheEntries];
+ABSL_CONST_INIT PerThread::CacheEntry
+    PerThread::per_thread_cache[kTotalCacheEntries] = {};
 
 // The per-thread data consists of an array of kPerThreadSlots slots.
 // All but slot 0 may be allocated by the user.
