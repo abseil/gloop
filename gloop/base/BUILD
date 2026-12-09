@@ -2582,6 +2582,7 @@ cc_test(
         "//gloop/util/functional:from_callback",
         "//gloop/util/functional:to_callback",
         "//gloop/util/refcount:blocking_refcount",
+        "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/log",

@@ -88,6 +88,7 @@
 #include "absl/base/attributes.h"
 #include "absl/base/internal/raw_logging.h"
 #include "absl/base/macros.h"
+#include "absl/base/nullability.h"
 #include "absl/flags/declare.h"
 #include "absl/flags/flag.h"  // IWYU pragma: keep
 #include "absl/memory/memory.h"
@@ -1027,8 +1028,10 @@ class Tracer {
   // Default constructor initializes itself using an empty context.
   Tracer() = default;
 
-  // Alternate constructor initializes itself from |tc|.
-  explicit Tracer(const TraceContext& tc);
+  // Constructs a tracer that initializes with defaults when `tc` is nullptr`
+  // and from `tc` when it is not nullptr.
+  explicit Tracer(const TraceContext* absl_nullable tc);
+  explicit Tracer(const TraceContext& tc) : Tracer(&tc) {}
 
   // Adds a TraceStringFormatter-generated trace entry for 'channel_id'
   // (with an associated timestamp)
