@@ -32,6 +32,7 @@
 #include <string>
 #include <utility>
 
+#include "absl/base/nullability.h"
 #include "absl/functional/bind_front.h"
 #include "absl/functional/function_ref.h"
 #include "absl/log/check.h"
@@ -85,6 +86,7 @@ using ::testing::Gt;
 using ::testing::IsNull;
 using ::testing::Le;
 using ::testing::Lt;
+using ::testing::Ne;
 using ::testing::NiceMock;
 using ::testing::Not;
 using ::testing::NotNull;
@@ -108,6 +110,16 @@ const ChannelID TEST_CHANNEL_VERBOSE = 10;
 // SetStartTime() or SetStartTimeNow() is not necessary.
 class TestTracer : public Tracer {
  public:
+  explicit TestTracer(const TraceContext* absl_nullable trace_context)
+      : Tracer(trace_context) {
+    InternalInit(nullptr, nullptr, nullptr, nullptr, nullptr);
+  }
+
+  explicit TestTracer(const TraceContext& trace_context)
+      : Tracer(trace_context) {
+    InternalInit(nullptr, nullptr, nullptr, nullptr, nullptr);
+  }
+
   // Sets *deleted to true when destructor runs.
   explicit TestTracer() {
     InternalInit(nullptr, nullptr, nullptr, nullptr, nullptr);
@@ -130,7 +142,7 @@ class TestTracer : public Tracer {
   // Initializes base Tracer class using the given TraceContext |tc|
   // and sets the trace probability to 1.
   TestTracer(bool* finished, bool* deleted, const TraceContext& tc)
-      : Tracer(tc) {
+      : Tracer(&tc) {
     set_inverse_sampling_probability(1);
     CHECK(finished);
     CHECK(deleted);
@@ -352,6 +364,56 @@ TEST(Tracer, SetStartTimeNow) {
   EXPECT_TRUE(tracer.has_start_time());
   EXPECT_GE(tracer.get_start_time(), before);
   EXPECT_LE(tracer.get_start_time(), after);
+}
+
+TEST(ConstructorAndAccessors, ConstructWithDefaultTraceContextFields) {
+  TestTracer default_constructed;
+  TestTracer from_nullptr_ctx(static_cast<TraceContext*>(nullptr));
+
+  for (const base::Tracer* t : {&default_constructed, &from_nullptr_ctx}) {
+    EXPECT_THAT(t->span_id(), Eq(0));
+    EXPECT_THAT(t->parent_span_id(), Eq(0));
+    EXPECT_THAT(t->trace_id(), Eq(0));
+    EXPECT_THAT(t->trace_mask(), Eq(0));
+    EXPECT_THAT(t->initiator_id(), Eq(0));
+  }
+}
+
+TEST(ConstructorAndAccessors, ConstructWithTracedContext) {
+  TraceContext initiator_tc(100, 200, 300,
+                            TraceContext::kTraceMaskRPCTracingOn);
+  auto for_initiator_id = std::make_unique<TestTracer>(&initiator_tc);
+  for_initiator_id->TestSetInitiatorId(1234);
+
+  TraceContext tc(1, 2, 3, TraceContext::kTraceMaskRPCTracingOn);
+  AdoptTracer(&tc, for_initiator_id.release());
+  ASSERT_THAT(tc.initiator_id(), Ne(0));
+
+  TestTracer from_pointer(&tc);
+  TestTracer from_reference(tc);
+  for (const base::Tracer* t : {&from_pointer, &from_reference}) {
+    EXPECT_THAT(t->span_id(), Eq(tc.rpc_id()));
+    EXPECT_THAT(t->parent_span_id(), Eq(tc.parent_rpc_id()));
+    EXPECT_THAT(t->trace_id(), Eq(tc.global_id()));
+    EXPECT_THAT(t->trace_mask(), Eq(tc.mask()));
+    EXPECT_THAT(t->initiator_id(), Eq(tc.initiator_id()));
+  }
+}
+
+TEST(ConstructorAndAccessors, ConstructWithNonRecordingTracerTraceContext) {
+  auto non_recording = std::make_unique<TestTracer>();
+  TraceContext tc(1, 2, 3, 0);
+  AdoptTracer(&tc, non_recording.release());
+
+  TestTracer from_pointer(&tc);
+  TestTracer from_reference(tc);
+  for (const base::Tracer* t : {&from_pointer, &from_reference}) {
+    EXPECT_THAT(t->span_id(), Eq(tc.rpc_id()));
+    EXPECT_THAT(t->parent_span_id(), Eq(tc.parent_rpc_id()));
+    EXPECT_THAT(t->trace_id(), Eq(tc.global_id()));
+    EXPECT_THAT(t->trace_mask(), Eq(tc.mask()));
+    EXPECT_THAT(t->initiator_id(), Eq(TestTracer::kNotSampled));
+  }
 }
 
 TEST(Tracer, ManualStartSetUnrefTime) {
