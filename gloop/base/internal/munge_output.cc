@@ -49,6 +49,7 @@ std::string MungeMessage(std::string message) {
       {
           // Null pointers print differently on different platforms:
           {"ptr 0x0", "ptr (nil)"},                    // Darwin
+          {"ptr (nullptr)", "ptr (nil)"},              // LLVM-libc
           {"ptr 0000000000000000", "ptr (nil)"},       // MSVC
           {"ptr 0000000012345678", "ptr 0x12345678"},  // MSVC
           /* `strerror` strings differ some too: */
