@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "absl/functional/bind_front.h"
@@ -80,6 +81,7 @@ using ::perftools::tracing::channels::ChannelID;
 using ::testing::_;
 using ::testing::AllOf;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::Ge;
 using ::testing::Gt;
 using ::testing::IsNull;
@@ -321,6 +323,120 @@ TEST(Tracer, Size) {
 #ifdef NDEBUG
   EXPECT_EQ(sizeof(Tracer), 120);
 #endif
+}
+
+static_assert(std::is_aggregate_v<base::TracerIds>);
+static_assert(std::is_trivially_copyable_v<base::TracerIds>);
+static_assert(base::TracerIds::kNotSampled == 0);
+static_assert(base::TracerIds::kInitiatorNotSetByParent == 1);
+static_assert(!base::TracerIds::IsTracedOrSpeculativelyTraced(0));
+static_assert(base::TracerIds::IsTracedOrSpeculativelyTraced(
+    TraceContext::kTraceMaskRPCTracingOn));
+static_assert(base::TracerIds::IsTracedOrSpeculativelyTraced(
+    TraceContext::kTraceMaskSpeculativeCollectingOn));
+static_assert(!base::TracerIds::IsTracedOrSpeculativelyTraced(
+    TraceContext::kTraceMaskTransientTracingOn |
+    TraceContext::kTraceMaskSkeletalTracingOn));
+
+TEST(TracerIdsTest, DefaultInitializedFieldsAreZero) {
+  const base::TracerIds ids;
+  EXPECT_THAT(
+      ids, AllOf(Field("span_id", &base::TracerIds::span_id, 0),
+                 Field("parent_span_id", &base::TracerIds::parent_span_id, 0),
+                 Field("trace_id", &base::TracerIds::trace_id, 0),
+                 Field("initiator_id", &base::TracerIds::initiator_id, 0),
+                 Field("trace_mask", &base::TracerIds::trace_mask, 0)));
+}
+
+TEST(Tracer, GetTracerIdsForChildTracerUntracedOmitsInitiatorId) {
+  TestTracer tracer;
+  tracer.set_tracer_attributes(/*span_id=*/11, /*parent_span_id=*/22,
+                               /*trace_id=*/33, /*trace_mask=*/0);
+  tracer.TestSetInheritedInitiatorId(54321);
+
+  EXPECT_THAT(
+      tracer.GetTracerIdsForChildTracer(),
+      AllOf(Field("span_id", &base::TracerIds::span_id, 11),
+            Field("parent_span_id", &base::TracerIds::parent_span_id, 22),
+            Field("trace_id", &base::TracerIds::trace_id, 33),
+            Field("initiator_id", &base::TracerIds::initiator_id,
+                  TestTracer::kNotSampled),
+            Field("trace_mask", &base::TracerIds::trace_mask, 0)));
+}
+
+TEST(Tracer, GetTracerIdsForChildTracerRpcTracedIncludesInitiatorId) {
+  TestTracer tracer;
+  tracer.set_tracer_attributes(
+      /*span_id=*/11, /*parent_span_id=*/22, /*trace_id=*/33,
+      /*trace_mask=*/TraceContext::kTraceMaskRPCTracingOn);
+  tracer.TestSetInheritedInitiatorId(54321);
+
+  EXPECT_THAT(
+      tracer.GetTracerIdsForChildTracer(),
+      AllOf(Field("span_id", &base::TracerIds::span_id, 11),
+            Field("parent_span_id", &base::TracerIds::parent_span_id, 22),
+            Field("trace_id", &base::TracerIds::trace_id, 33),
+            Field("initiator_id", &base::TracerIds::initiator_id, 54321),
+            Field("trace_mask", &base::TracerIds::trace_mask,
+                  TraceContext::kTraceMaskRPCTracingOn)));
+}
+
+TEST(Tracer, GetTracerIdsForChildTracerSpeculativeOnlyIncludesInitiatorId) {
+  TestTracer tracer;
+  tracer.set_tracer_attributes(
+      /*span_id=*/11, /*parent_span_id=*/22, /*trace_id=*/33,
+      /*trace_mask=*/TraceContext::kTraceMaskSpeculativeCollectingOn);
+  tracer.TestSetInheritedInitiatorId(54321);
+
+  EXPECT_THAT(
+      tracer.GetTracerIdsForChildTracer(),
+      AllOf(Field("span_id", &base::TracerIds::span_id, 11),
+            Field("parent_span_id", &base::TracerIds::parent_span_id, 22),
+            Field("trace_id", &base::TracerIds::trace_id, 33),
+            Field("initiator_id", &base::TracerIds::initiator_id, 54321),
+            Field("trace_mask", &base::TracerIds::trace_mask,
+                  TraceContext::kTraceMaskSpeculativeCollectingOn)));
+}
+
+TEST(Tracer, GetTracerIdsForChildTracerSkeletalOnlyOmitsInitiatorId) {
+  TestTracer tracer;
+  tracer.set_tracer_attributes(
+      /*span_id=*/11, /*parent_span_id=*/22, /*trace_id=*/33,
+      /*trace_mask=*/TraceContext::kTraceMaskSkeletalTracingOn);
+  tracer.TestSetInheritedInitiatorId(54321);
+
+  EXPECT_THAT(
+      tracer.GetTracerIdsForChildTracer(),
+      AllOf(Field("span_id", &base::TracerIds::span_id, 11),
+            Field("parent_span_id", &base::TracerIds::parent_span_id, 22),
+            Field("trace_id", &base::TracerIds::trace_id, 33),
+            Field("initiator_id", &base::TracerIds::initiator_id,
+                  TestTracer::kNotSampled),
+            Field("trace_mask", &base::TracerIds::trace_mask,
+                  TraceContext::kTraceMaskSkeletalTracingOn)));
+}
+
+TEST(Tracer, GetTracerIdsForChildTracerReflectsUpdateMask) {
+  TestTracer tracer;
+  tracer.set_tracer_attributes(
+      /*span_id=*/11, /*parent_span_id=*/22, /*trace_id=*/33,
+      /*trace_mask=*/TraceContext::kTraceMaskRPCTracingOn);
+  tracer.TestSetInheritedInitiatorId(54321);
+
+  tracer.UpdateMask(/*add=*/0,
+                    /*remove=*/TraceContext::kTraceMaskRPCTracingOn);
+  EXPECT_THAT(tracer.GetTracerIdsForChildTracer(),
+              AllOf(Field("initiator_id", &base::TracerIds::initiator_id,
+                          TestTracer::kNotSampled),
+                    Field("trace_mask", &base::TracerIds::trace_mask, 0)));
+
+  tracer.UpdateMask(/*add=*/TraceContext::kTraceMaskSpeculativeCollectingOn,
+                    /*remove=*/0);
+  EXPECT_THAT(
+      tracer.GetTracerIdsForChildTracer(),
+      AllOf(Field("initiator_id", &base::TracerIds::initiator_id, 54321),
+            Field("trace_mask", &base::TracerIds::trace_mask,
+                  TraceContext::kTraceMaskSpeculativeCollectingOn)));
 }
 
 TEST(Tracer, SetStartTime) {
