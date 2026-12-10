@@ -303,10 +303,46 @@ static inline uint64_t bswap_64(uint64_t x) {
 // Hash
 // -----------------------------------------------------------------------------
 
-// TODO Migrate Abseil's implementation to Gloop.
+// Define the namespace for pre-C++11 functors for hash_map and hash_set.
+// This is not the namespace for C++11 functors (that namespace is "std").
+#ifndef HASH_NAMESPACE
+#if defined(_MSC_VER) && !defined(_LIBCPP_VERSION)
+// MSVC.
+#define HASH_NAMESPACE stdext
+#elif defined(__wasi__)
+// WASI.
+#elif defined(__GNUC__) || defined(__APPLE__) || \
+    (defined(_MSC_VER) && defined(_LIBCPP_VERSION))
+// Standard GCC-compatible compilation environment, or Xcode.
 #define HASH_NAMESPACE __gnu_cxx
-#define HASH_NAMESPACE_DECLARATION_START namespace __gnu_cxx {
+#endif
+#endif  // HASH_NAMESPACE
+
+#ifndef HASH_NAMESPACE_DECLARATION_START
+#ifndef HASH_NAMESPACE
+#define HASH_NAMESPACE_DECLARATION_START
+#else
+#define HASH_NAMESPACE_DECLARATION_START namespace HASH_NAMESPACE {
+#endif
+#endif  // HASH_NAMESPACE_DECLARATION_START
+
+#ifndef HASH_NAMESPACE_DECLARATION_END
+#ifndef HASH_NAMESPACE
+#define HASH_NAMESPACE_DECLARATION_END
+#else
 #define HASH_NAMESPACE_DECLARATION_END }
+#endif
+#endif  // HASH_NAMESPACE_DECLARATION_END
+
+// Legacy callers assume that `hash` exists in HASH_NAMESPACE. However, in MSVC
+// runtime versions after VS 2015, Microsoft removed `using _STD hash;` from
+// `stdext`, so we temporarily restore it here.
+#if defined(_MSC_VER) && defined(__cplusplus) && !defined(_LIBCPP_VERSION)
+#include <functional>
+HASH_NAMESPACE_DECLARATION_START
+using _STD hash;
+HASH_NAMESPACE_DECLARATION_END
+#endif
 
 // -----------------------------------------------------------------------------
 // Global Variables
