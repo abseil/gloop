@@ -77,6 +77,7 @@
 #include <ext/hash_map>
 #pragma clang diagnostic pop
 #include <string>
+#include <utility>
 
 #include "absl/base/attributes.h"
 #include "absl/base/macros.h"
@@ -203,7 +204,8 @@ class OpaquePbHashKey {
   }
   friend bool operator==(const OpaquePbHashKey& lhs,
                          const OpaquePbHashKey& rhs) {
-    return lhs.serialized_ == rhs.serialized_;
+    return lhs.cached_hash_ == rhs.cached_hash_ &&
+           lhs.serialized_ == rhs.serialized_;
   }
 
  private:

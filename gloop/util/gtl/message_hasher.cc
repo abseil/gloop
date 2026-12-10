@@ -21,18 +21,20 @@
 #include "gloop/util/gtl/message_hasher.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "absl/container/fixed_array.h"
 #include "absl/hash/hash.h"
+#include "absl/log/check.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/resize_and_overwrite.h"
 #include "absl/strings/string_view.h"
-#include "absl/types/span.h"
-#include "gloop/util/gtl/c_memcpy.h"
 #include "google/protobuf/io/coded_stream.h"
+#include "google/protobuf/io/zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/message_lite.h"
 
@@ -42,11 +44,68 @@ using google::protobuf::io::ArrayOutputStream;
 using google::protobuf::io::CodedOutputStream;
 using google::protobuf::io::ZeroCopyOutputStream;
 
-namespace internal_message_hasher {
+namespace {
 
-std::string SerializeDeterministically(
-    const google::protobuf::MessageLite& pb) {
-  const size_t size = pb.ByteSizeLong();
+constexpr size_t kInlineBufferCapacity = 512;
+// 32 bytes total extra room (16 bytes beyond EpsCopyOutputStream::kSlopBytes)
+// so EpsCopyOutputStream stays on its fast path even at the exact capacity
+// boundary (requires buf_size > size + 16).
+constexpr size_t kInlineBufferSize = kInlineBufferCapacity + 32;
+
+// Minimal final ZeroCopyOutputStream backed by a single flat buffer. Because it
+// is `final` and its methods are inline, CodedOutputStream's templated
+// constructor devirtualizes and inlines Next()/ByteCount(). Callers should pass
+// a buffer with `buf_size > pb.ByteSizeLong() + 16` bytes so
+// EpsCopyOutputStream stays on its fast path without entering
+// EnsureSpaceFallback.
+class FlatBufferOutputStream final : public ZeroCopyOutputStream {
+ public:
+  FlatBufferOutputStream(char* data, int size) : data_(data), size_(size) {}
+
+  bool Next(void** data, int* size) override {
+    if (position_ >= size_) {
+      return false;
+    }
+    *data = data_ + position_;
+    *size = size_ - position_;
+    position_ = size_;
+    return true;
+  }
+
+  void BackUp(int count) override { position_ -= count; }
+  int64_t ByteCount() const override { return position_; }
+
+ private:
+  char* data_;
+  int size_;
+  int position_ = 0;
+};
+
+// REQUIRES: pb.ByteSizeLong() has been called and `buf_size > size + 16`.
+void SerializeDeterministicallyToFlatBuffer(
+    const google::protobuf::MessageLite& pb, size_t size, char* buf,
+    size_t buf_size) {
+  FlatBufferOutputStream flat_stream(buf, static_cast<int>(buf_size));
+  {
+    CodedOutputStream output_stream(&flat_stream);
+    // Avoid unspecified behaviour, esp. ordering of map<...> fields.
+    output_stream.SetSerializationDeterministic(true);
+    pb.SerializeWithCachedSizes(&output_stream);
+    DCHECK(!output_stream.HadError());
+  }
+  DCHECK_EQ(flat_stream.ByteCount(), static_cast<int64_t>(size));
+}
+
+std::string SerializeDeterministicallyWithCachedSize(
+    const google::protobuf::MessageLite& pb, size_t size) {
+  if (size == 0) {
+    return {};
+  }
+  if (size <= kInlineBufferCapacity) {
+    alignas(8) char buf[kInlineBufferSize];
+    SerializeDeterministicallyToFlatBuffer(pb, size, buf, kInlineBufferSize);
+    return std::string(buf, size);
+  }
   std::string s;
   absl::StringResizeAndOverwrite(s, size, [&pb](char* buf, size_t buf_size) {
     ArrayOutputStream array_stream(buf, buf_size);
@@ -57,6 +116,15 @@ std::string SerializeDeterministically(
     return buf_size;
   });
   return s;
+}
+
+}  // namespace
+
+namespace internal_message_hasher {
+
+std::string SerializeDeterministically(
+    const google::protobuf::MessageLite& pb) {
+  return SerializeDeterministicallyWithCachedSize(pb, pb.ByteSizeLong());
 }
 
 }  // namespace internal_message_hasher
@@ -131,7 +199,7 @@ class HashingOutputStream final : public ZeroCopyOutputStream {
     const char* data = static_cast<const char*>(void_data);
     // If we won't even fill up the remaining buffer, copy the bytes into the
     // buffer and return early.
-    if (i_ + size < kBufSize) {
+    if (i_ + size < static_cast<int>(kBufSize)) {
       std::memcpy(buf_ + i_, data, size);
       i_ += size;
       return true;
@@ -160,7 +228,7 @@ class HashingOutputStream final : public ZeroCopyOutputStream {
     // decision to memcpy or call WriteAliasedRaw, so I don't feel comfortable
     // relying on the unspecified behavior that all protos are treated equally
     // in terms of what calls are made on the underlying ZeroCopyOutputStream.
-    while (size >= kBufSize) {
+    while (size >= static_cast<int>(kBufSize)) {
       Mix(data, kBufSize);
       data += kBufSize;
       size -= kBufSize;
@@ -200,19 +268,16 @@ class HashableProto {
 
   template <typename H>
   friend H AbslHashValue(H h, const HashableProto& hp) {
-    HashBuffer buf;
-    if (hp.size_ <= buf.size()) {
+    if (hp.size_ <= kBufSize) {
       if (hp.size_ == 0) {
         return H::combine_contiguous(std::move(h), "", 0);
       }
-      ArrayOutputStream to_buf(buf.data(), buf.size());
-      // We could optimize for very small messages that fit into a single
-      // integer (we'll call it "tiny") by setting the first sizeof(tiny) bytes
-      // of buf to zero, then memcpy'ing the serialized bytes into tiny, and
-      // then just hashing tiny.
-      SerializeProtoTo(hp.pb_, &to_buf);
-      return H::combine_contiguous(std::move(h), buf.data(), hp.size_);
+      alignas(8) char buf[kBufSize + 32];
+      SerializeDeterministicallyToFlatBuffer(hp.pb_, hp.size_, buf,
+                                             sizeof(buf));
+      return H::combine_contiguous(std::move(h), buf, hp.size_);
     }
+    HashBuffer buf;
     HashingOutputStream<H> hasher(&buf, &h);
     SerializeProtoTo(hp.pb_, &hasher);
     return std::move(hasher).finish();
@@ -248,12 +313,6 @@ class BufferedSerializedProto {
     SerializeProtoTo(pb, &to_bytes);
   }
 
-  explicit BufferedSerializedProto(absl::string_view serialized)
-      : bytes_(kInitialBuf + serialized.size()),
-        cmp_(bytes_.data() + kInitialBuf) {
-    gtl::c_memcpy(absl::MakeSpan(bytes_).subspan(kInitialBuf), serialized);
-  }
-
   // Returns a pointer to the writable buffer area prior to the serialized
   // message.  Bytes may only be written up to but not including cmp().
   char* buf() { return bytes_.data(); }
@@ -267,6 +326,9 @@ class BufferedSerializedProto {
   // must be compared (thus increasing buf() space).  Returns true if the bytes
   // were equal.
   bool Compare(const char* p, size_t n) {
+    if (n == 0) {
+      return true;
+    }
     if (std::memcmp(cmp_, p, n) != 0) {
       return false;
     }
@@ -278,7 +340,10 @@ class BufferedSerializedProto {
   int64_t ByteCount() const { return cmp_ - bytes_.data() - kInitialBuf; }
 
  private:
-  absl::FixedArray<char, 2 * kInitialBuf> bytes_;
+  // BufferedSerializedProto is only constructed for messages >
+  // kInlineBufferCapacity (512 B), so kInitialBuf + pb_size always exceeds
+  // 1024 B; use 0 inline capacity to avoid dead stack storage.
+  absl::FixedArray<char, 0> bytes_;
   const char* cmp_;
 };
 
@@ -349,6 +414,80 @@ class ComparingOutputStream final : public ZeroCopyOutputStream {
   size_t outstanding_ = 0;
 };
 
+// Compares a serialized message stream directly against an existing
+// `absl::string_view` without copying `serialized`.
+class ComparingViewOutputStream final : public ZeroCopyOutputStream {
+ public:
+  explicit ComparingViewOutputStream(absl::string_view serialized)
+      : cmp_(serialized.data()),
+        start_(serialized.data()),
+        end_(serialized.data() + serialized.size()) {}
+
+  // REQUIRES: pb.ByteSizeLong() == serialized.size().
+  bool Equals(const google::protobuf::MessageLite& pb) {
+    return SerializeProtoTo(pb, this) && CompareOutstanding() && cmp_ == end_;
+  }
+
+ private:
+  bool Next(void** data, int* size) override {
+    if (!CompareOutstanding()) {
+      return false;
+    }
+    *data = buf_.data();
+    *size = outstanding_ = buf_.size();
+    return true;
+  }
+
+  void BackUp(int count) override { outstanding_ -= count; }
+
+  int64_t ByteCount() const override { return cmp_ - start_; }
+
+  bool WriteAliasedRaw(const void* void_data, int size) override {
+    return CompareOutstanding() &&
+           Compare(static_cast<const char*>(void_data), size);
+  }
+
+  bool AllowsAliasing() const override { return true; }
+
+  bool WriteCord(const absl::Cord& cord) override {
+    if (!CompareOutstanding()) {
+      return false;
+    }
+    for (absl::string_view chunk : cord.Chunks()) {
+      if (!Compare(chunk.data(), chunk.size())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool Compare(const char* p, size_t n) {
+    if (n == 0) {
+      return true;
+    }
+    if (static_cast<size_t>(end_ - cmp_) < n || std::memcmp(cmp_, p, n) != 0) {
+      return false;
+    }
+    cmp_ += n;
+    return true;
+  }
+
+  bool CompareOutstanding() {
+    if (outstanding_ == 0) {
+      return true;
+    }
+    const size_t n = outstanding_;
+    outstanding_ = 0;
+    return Compare(buf_.data(), n);
+  }
+
+  HashBuffer buf_;
+  const char* cmp_;
+  const char* start_;
+  const char* end_;
+  size_t outstanding_ = 0;
+};
+
 }  // namespace
 
 bool pb_equals::operator()(const google::protobuf::MessageLite& x,
@@ -356,6 +495,16 @@ bool pb_equals::operator()(const google::protobuf::MessageLite& x,
   const size_t size = x.ByteSizeLong();
   if (size != y.ByteSizeLong()) {
     return false;
+  }
+  if (size == 0) {
+    return true;
+  }
+  if (size <= kInlineBufferCapacity) {
+    alignas(8) char buf_x[kInlineBufferSize];
+    alignas(8) char buf_y[kInlineBufferSize];
+    SerializeDeterministicallyToFlatBuffer(x, size, buf_x, kInlineBufferSize);
+    SerializeDeterministicallyToFlatBuffer(y, size, buf_y, kInlineBufferSize);
+    return std::memcmp(buf_x, buf_y, size) == 0;
   }
   BufferedSerializedProto buf(x, size);
   ComparingOutputStream comparer(&buf);
@@ -370,8 +519,15 @@ bool DeterministicSerializationEq(const google::protobuf::MessageLite& pb,
   if (size != serialized.size()) {
     return false;
   }
-  BufferedSerializedProto buf(serialized);
-  ComparingOutputStream comparer(&buf);
+  if (size == 0) {
+    return true;
+  }
+  if (size <= kInlineBufferCapacity) {
+    alignas(8) char buf[kInlineBufferSize];
+    SerializeDeterministicallyToFlatBuffer(pb, size, buf, kInlineBufferSize);
+    return std::memcmp(buf, serialized.data(), size) == 0;
+  }
+  ComparingViewOutputStream comparer(serialized);
   return comparer.Equals(pb);
 }
 

@@ -605,6 +605,108 @@ TEST(OpaquePbHashKeyTest, HashEq) {
   EXPECT_FALSE(eq(b, a_key));
 }
 
+TEST(OpaquePbHashKeyTest, InlineBufferBoundarySizesAndMismatches) {
+  absl::flat_hash_map<gtl::OpaquePbHashKey<gtl::TestMessage>, size_t> my_map;
+  gtl::pb_flat_hash_map<gtl::TestMessage, size_t> pb_map;
+  const gtl::pb_hash hasher;
+  const gtl::pb_equals eq;
+  // Test serialized sizes around 512 (inline buffer boundary) and 1024
+  // (HashBuffer boundary) to catch off-by-one, slop-byte, and streaming
+  // comparison issues.
+  for (size_t target_len :
+       {size_t{0}, size_t{1}, size_t{15}, size_t{16}, size_t{17}, size_t{495},
+        size_t{496}, size_t{508}, size_t{509}, size_t{510}, size_t{511},
+        size_t{512}, size_t{513}, size_t{600}, size_t{1020}, size_t{1021},
+        size_t{1024}, size_t{1025}, size_t{2048}}) {
+    gtl::TestMessage msg;
+    if (target_len > 0) {
+      msg.set_name(std::string(target_len, 'x'));
+    }
+    const size_t byte_size = msg.ByteSizeLong();
+    auto [it, inserted] = my_map.emplace(msg, byte_size);
+    ASSERT_TRUE(inserted) << "target_len=" << target_len
+                          << " byte_size=" << byte_size;
+    EXPECT_EQ(my_map.at(msg), byte_size);
+    EXPECT_EQ(it->first.Deserialize().name(), msg.name());
+
+    auto [pb_it, pb_inserted] = pb_map.emplace(msg, byte_size);
+    ASSERT_TRUE(pb_inserted);
+    EXPECT_EQ(pb_map.at(msg), byte_size);
+    EXPECT_EQ(hasher(msg), old_pb_hash{}(msg));
+    EXPECT_TRUE(eq(msg, msg));
+
+    if (target_len > 0) {
+      // Early-byte mismatch at identical serialized size.
+      gtl::TestMessage early_diff = msg;
+      (*early_diff.mutable_name())[0] = 'y';
+      ASSERT_EQ(early_diff.ByteSizeLong(), byte_size);
+      EXPECT_FALSE(eq(msg, early_diff));
+      EXPECT_EQ(my_map.find(early_diff), my_map.end());
+      EXPECT_EQ(pb_map.find(early_diff), pb_map.end());
+
+      // Tail-byte mismatch at identical serialized size.
+      gtl::TestMessage tail_diff = msg;
+      (*tail_diff.mutable_name())[target_len - 1] = 'z';
+      ASSERT_EQ(tail_diff.ByteSizeLong(), byte_size);
+      EXPECT_FALSE(eq(msg, tail_diff));
+      EXPECT_EQ(my_map.find(tail_diff), my_map.end());
+      EXPECT_EQ(pb_map.find(tail_diff), pb_map.end());
+    }
+  }
+}
+
+TEST(MessageHasherTest, CordFieldsAcrossFlatBufferBoundaries) {
+  const gtl::pb_hash hasher;
+  const gtl::pb_equals eq;
+  const old_pb_hash reference_hasher;
+  // Sizes around 512 B (EpsCopyOutputStream::WriteCord kMaxCordBytesToCopy
+  // threshold, which calls BackUp + WriteCord -> second Next() on the stream)
+  // and 1024 B (HashBuffer threshold).
+  for (size_t cord_len :
+       {size_t{0}, size_t{1}, size_t{509}, size_t{511}, size_t{512},
+        size_t{513}, size_t{600}, size_t{1020}, size_t{1021}, size_t{1024},
+        size_t{1025}, size_t{2048}}) {
+    std::string payload(cord_len, 'a');
+    if (cord_len >= 2) {
+      payload.front() = 's';
+      payload.back() = 'e';
+    }
+    const absl::Cord flat_cord(payload);
+    absl::Cord chunked_cord;
+    if (cord_len >= 2) {
+      chunked_cord.Append(absl::string_view(payload).substr(0, cord_len / 2));
+      chunked_cord.Append(absl::string_view(payload).substr(cord_len / 2));
+    } else {
+      chunked_cord.Append(payload);
+    }
+
+    gtl::WithCordField flat_msg;
+    flat_msg.set_cord(flat_cord);
+    gtl::WithCordField chunked_msg;
+    chunked_msg.set_cord(chunked_cord);
+
+    EXPECT_EQ(hasher(flat_msg), reference_hasher(flat_msg))
+        << "cord_len=" << cord_len;
+    EXPECT_EQ(hasher(chunked_msg), reference_hasher(flat_msg))
+        << "cord_len=" << cord_len;
+    EXPECT_TRUE(eq(flat_msg, chunked_msg)) << "cord_len=" << cord_len;
+
+    absl::flat_hash_map<gtl::OpaquePbHashKey<gtl::WithCordField>, size_t> map;
+    map.emplace(flat_msg, cord_len);
+    EXPECT_EQ(map.at(flat_msg), cord_len) << "cord_len=" << cord_len;
+    EXPECT_EQ(map.at(chunked_msg), cord_len) << "cord_len=" << cord_len;
+
+    if (cord_len > 0) {
+      std::string diff_payload = payload;
+      diff_payload[cord_len / 2] = 'b';
+      gtl::WithCordField diff_msg;
+      diff_msg.set_cord(diff_payload);
+      EXPECT_FALSE(eq(flat_msg, diff_msg)) << "cord_len=" << cord_len;
+      EXPECT_EQ(map.find(diff_msg), map.end()) << "cord_len=" << cord_len;
+    }
+  }
+}
+
 TEST(OpaquePbHashKeyTest, FlatHashMap) {
   absl::flat_hash_map<gtl::OpaquePbHashKey<gtl::TestMessage>, int> my_map;
   ASSERT_TRUE(my_map.empty());
