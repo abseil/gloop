@@ -20,14 +20,37 @@
 
 #include "gloop/util/csv/writer.h"
 
+#include <stddef.h>
+
 #include <functional>
+#include <memory>
 #include <string>
 
+#include "absl/log/check.h"
+#include "absl/log/die_if_null.h"
+#include "absl/status/status.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+#include "gloop/strings/bytestream.h"
 
 namespace util {
 namespace csv {
+
+namespace internal {
+
+std::unique_ptr<strings::ByteSink> WrapSinkOrDie(strings::ByteSink* sink) {
+  return std::unique_ptr<strings::ByteSink>(ABSL_DIE_IF_NULL(sink));
+}
+
+absl::Status MakeFieldCountError(size_t expected, size_t actual) {
+  return absl::InvalidArgumentError(
+      absl::StrCat("Expected ", expected, " fields but got ", actual));
+}
+
+void CheckWriteRecordOk(const absl::Status& status) { CHECK_OK(status); }
+
+}  // namespace internal
 
 std::function<void(absl::string_view, strings::ByteSink*)>
 StandardFieldFormatter(char field_delimiter) {
