@@ -24,6 +24,8 @@
 #include <fenv.h>
 
 #include <cmath>
+#include <cstdlib>  // IWYU pragma: keep
+#include <type_traits>
 
 #include "absl/base/config.h"
 
@@ -129,9 +131,11 @@ long RoundToNearestIntegerTiesToEven(FloatType x) {
   // https://clang.llvm.org/docs/LanguageExtensions.html#vector-builtins
   return __builtin_elementwise_roundeven(x);
 #else
-  // The default rounding mode in google3 is FE_TONEAREST and should not have
-  // been modified outside //gloop/util/floatops. Bail out via CHECK otherwise.
-  CHECK_EQ(fegetround(), kToNearest);
+  // The default rounding mode is FE_TONEAREST and should not have been
+  // modified outside util/floatops. Abort otherwise.
+  if (fegetround() != kToNearest) {
+    std::abort();
+  }
   return std::lrint(x);
 #endif
 }
@@ -147,9 +151,11 @@ FloatType RoundToNearestTiesToEven(FloatType x) {
   // https://clang.llvm.org/docs/LanguageExtensions.html#vector-builtins
   return __builtin_elementwise_roundeven(x);
 #else
-  // The default rounding mode in google3 is FE_TONEAREST and should not have
-  // been modified outside //gloop/util/floatops. Bail out via CHECK otherwise.
-  CHECK_EQ(fegetround(), kToNearest);
+  // The default rounding mode is FE_TONEAREST and should not have been
+  // modified outside util/floatops. Abort otherwise.
+  if (fegetround() != kToNearest) {
+    std::abort();
+  }
   return std::rint(x);
 #endif
 }
