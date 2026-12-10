@@ -21,7 +21,6 @@
 #include "gloop/util/refcount/blocking_refcount.h"
 
 #include <atomic>
-#include <cstdint>
 
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
@@ -54,7 +53,5 @@ bool BlockingRefcount::WaitForZeroWithTimeout(absl::Duration timeout) const {
 void BlockingRefcount::WaitForZero() const {
   WaitForZeroWithDeadline(absl::InfiniteFuture());
 }
-
-constexpr uint64_t BlockingRefcount::kWaiting;
 
 }  // namespace util

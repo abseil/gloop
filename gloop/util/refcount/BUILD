@@ -35,7 +35,6 @@ cc_library(
     name = "blocking_refcount",
     srcs = ["blocking_refcount.cc"],
     hdrs = ["blocking_refcount.h"],
-    hdrs_check = "strict",
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
@@ -43,6 +42,7 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
     ],
+    implementation_deps = ["@abseil-cpp//absl/time"],
 )
 
 cc_test(
@@ -87,74 +87,18 @@ cc_test(
 )
 
 cc_library(
-    name = "reffed_ptr",
-    hdrs = ["reffed_ptr.h"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/base:nullability",
-        "@abseil-cpp//absl/meta:type_traits",
-    ],
-)
-
-cc_test(
-    name = "reffed_ptr_test",
-    size = "small",
-    srcs = ["reffed_ptr_test.cc"],
-    visibility = ["//visibility:private"],
-    deps = [
-        ":reffed_ptr",
-        "//gloop:gloop_test_main",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/base:nullability",
-        "@abseil-cpp//absl/container:node_hash_map",
-        "@abseil-cpp//absl/hash:hash_testing",
-        "@abseil-cpp//absl/log",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
-    name = "test_common",
-    testonly = 1,
-    hdrs = ["test_common.h"],
-    visibility = [
-        "//gloop/util/refcount:__subpackages__",
-    ],
-    deps = [
-        ":reffed_ptr",
-        "//gloop:enforce_gloop_support",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest_for_library",
-    ],
-)
-
-cc_library(
     name = "reference_counted",
     srcs = ["reference_counted.cc"],
     hdrs = ["reference_counted.h"],
     deps = [
-        ":reftracker",
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:dynamic_annotations",
         "@abseil-cpp//absl/base:nullability",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/strings:str_format",
     ],
-)
-
-cc_library(
-    name = "reftracker",
-    srcs = ["reftracker.cc"],
-    hdrs = ["reftracker.h"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop/base:examine_stack",
-        "@abseil-cpp//absl/debugging:stacktrace",
+    implementation_deps = [
+        ":reftracker",
+        "@abseil-cpp//absl/base:dynamic_annotations",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/synchronization",
     ],
 )
 
@@ -171,5 +115,65 @@ cc_test(
         "@abseil-cpp//absl/strings:str_format",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "reffed_ptr",
+    hdrs = ["reffed_ptr.h"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:nullability",
+    ],
+)
+
+cc_test(
+    name = "reffed_ptr_test",
+    size = "small",
+    srcs = ["reffed_ptr_test.cc"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":reference_counted",
+        ":reffed_ptr",
+        "//gloop:gloop_test_main",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/container:node_hash_map",
+        "@abseil-cpp//absl/hash:hash_testing",
+        "@abseil-cpp//absl/log",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "reftracker",
+    srcs = ["reftracker.cc"],
+    hdrs = ["reftracker.h"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/synchronization",
+    ],
+    implementation_deps = [
+        "//gloop/base:examine_stack",
+        "@abseil-cpp//absl/debugging:stacktrace",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:str_format",
+    ],
+)
+
+cc_library(
+    name = "test_common",
+    testonly = 1,
+    hdrs = ["test_common.h"],
+    visibility = [
+        "//gloop/util/refcount:__subpackages__",
+    ],
+    deps = [
+        ":reffed_ptr",
+        "//gloop:enforce_gloop_support",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest_for_library",
     ],
 )

@@ -73,7 +73,7 @@ void RefTracker::Remove(const void* owner) {
 std::string RefTracker::ListOwners(int* count) const {
   std::string result;
   *count = 0;
-  typedef std::vector<std::pair<const void*, StackTrace> > OwnerVec;
+  using OwnerVec = std::vector<std::pair<const void*, StackTrace>>;
   OwnerVec owners;
   {
     absl::ReaderMutexLock l(mu_);
