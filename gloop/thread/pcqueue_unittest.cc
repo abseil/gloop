@@ -26,13 +26,19 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "benchmark/benchmark.h"
+#include "gloop/perftools/tracing/mock_trace_event_listener.h"
+#include "gloop/perftools/tracing/string_label.h"
+#include "gloop/perftools/tracing/tracing_base.h"
+#include "gloop/perftools/tracing/with_trace_event_listener.h"
 #include "gloop/thread/thread.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 namespace thread {
