@@ -39,10 +39,11 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_PQ_ADJUSTABLE_PRIORITY_QUEUE_H__
 #define THIRD_PARTY_GLOOP_UTIL_PQ_ADJUSTABLE_PRIORITY_QUEUE_H__
 
+#include <sys/types.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <functional>
-#include <list>
 #include <vector>
 
 #include "absl/base/macros.h"
@@ -174,13 +175,12 @@ template <class T, class C, class I>
 void AdjustablePriorityQueue<T, C, I>::AllTop(std::vector<T*>* topvec) {
   topvec->clear();
   if (Size() == 0) return;
-  std::list<size_t> need_to_check_children;
+  std::vector<size_t> need_to_check_children;
   need_to_check_children.push_back(0);
   // Implements breadth-first search down tree, stopping whenever
   // there's an element < top
-  while (!need_to_check_children.empty()) {
-    size_t ind = need_to_check_children.front();
-    need_to_check_children.pop_front();
+  for (size_t cursor = 0; cursor < need_to_check_children.size(); ++cursor) {
+    size_t ind = need_to_check_children[cursor];
     topvec->push_back(elems_[ind]);
     size_t leftchild = 1 + 2 * ind;
     if (leftchild < Size()) {
