@@ -60,7 +60,7 @@
 // The create function initializes and returns a static array containing the
 // table of contents, while the size function returns the size of that array.
 
-#include <fts.h>
+#include <dirent.h>
 #include <getopt.h>
 #include <openssl/md5.h>
 #include <stdio.h>
@@ -428,21 +428,66 @@ int ParseCommandLineFlags(int* argc, char*** argv) {
   return 0;
 }
 
+// Recursively expands a single path into regular files (following symlinks,
+// matching FTS_LOGICAL semantics).
+void ExpandPath(const std::string& file_path,
+                std::vector<std::pair<dev_t, ino_t>>& active_dirs,
+                std::vector<std::string>& allfiles) {
+  struct stat entry_stat;
+  if (stat(file_path.c_str(), &entry_stat) != 0) {
+    return;
+  }
+  if (S_ISREG(entry_stat.st_mode)) {
+    allfiles.push_back(file_path);
+    return;
+  }
+  if (!S_ISDIR(entry_stat.st_mode)) {
+    return;
+  }
+  if (!FLAGS_allow_dir) {
+    FatalError("refusing to process dir '%s'", file_path.c_str());
+  }
+
+  const std::pair<dev_t, ino_t> dir_id(entry_stat.st_dev, entry_stat.st_ino);
+  if (std::find(active_dirs.begin(), active_dirs.end(), dir_id) !=
+      active_dirs.end()) {
+    return;
+  }
+
+  std::vector<std::string> child_paths;
+  {
+    std::unique_ptr<DIR, int (*)(DIR*)> dir(opendir(file_path.c_str()),
+                                            &closedir);
+    if (dir == nullptr) {
+      return;
+    }
+    while (dirent* entry = readdir(dir.get())) {
+      if (std::strcmp(entry->d_name, ".") == 0 ||
+          std::strcmp(entry->d_name, "..") == 0) {
+        continue;
+      }
+      std::string child_path = file_path;
+      if (!child_path.empty() && child_path.back() != '/') {
+        child_path += '/';
+      }
+      child_path += entry->d_name;
+      child_paths.push_back(std::move(child_path));
+    }
+  }
+
+  active_dirs.push_back(dir_id);
+  for (const std::string& child_path : child_paths) {
+    ExpandPath(child_path, active_dirs, allfiles);
+  }
+  active_dirs.pop_back();
+}
+
 // Expands any directories in the input list to the files they contain.
 std::vector<std::string> ExpandDirs(const std::vector<std::string>& infiles) {
   std::vector<std::string> allfiles;
-  for (auto filename : infiles) {
-    char* const paths[] = {&filename[0], nullptr};
-    if (FTS* const tree = fts_open(paths, FTS_LOGICAL, nullptr)) {
-      while (FTSENT* node = fts_read(tree)) {
-        if (node->fts_info == FTS_F) {
-          allfiles.push_back(node->fts_path);
-        } else if (node->fts_info == FTS_D && !FLAGS_allow_dir) {
-          FatalError("refusing to process dir '%s'", node->fts_path);
-        }
-      }
-      fts_close(tree);
-    }
+  std::vector<std::pair<dev_t, ino_t>> active_dirs;
+  for (const std::string& filename : infiles) {
+    ExpandPath(filename, active_dirs, allfiles);
   }
   return allfiles;
 }
