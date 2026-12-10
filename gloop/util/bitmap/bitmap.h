@@ -31,16 +31,15 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <iterator>
 #include <limits>
 #include <numeric>
-#include <ostream>
 #include <string>
 #include <type_traits>
 #include <utility>
 
 #include "absl/base/macros.h"
-#include "absl/base/prefetch.h"
 #include "absl/hash/hash.h"
 #include "absl/log/check.h"
 #include "absl/numeric/bits.h"
@@ -88,20 +87,6 @@ template <typename W>
 bool GetBit(const std::atomic<W>* map, size_t index) {
   static constexpr size_t kIntBits = CHAR_BIT * sizeof(W);
   return map[index / kIntBits] & (W{1} << (index & (kIntBits - 1)));
-}
-
-// Prefetches the bit at index.
-template <typename W>
-void PrefetchBit(const W* map, size_t index) {
-  static constexpr size_t kIntBits = CHAR_BIT * sizeof(W);
-  absl::PrefetchToLocalCache(map + (index / kIntBits));
-}
-
-// Specialization for atomic types.
-template <typename W>
-void PrefetchBit(std::atomic<W>* map, size_t index) {
-  static constexpr size_t kIntBits = CHAR_BIT * sizeof(W);
-  absl::PrefetchToLocalCache(map + (index / kIntBits));
 }
 
 namespace internal {
@@ -223,12 +208,6 @@ class BasicBitmap {
   // others will be 0)
   Word HighOrderMapElementMask() const {
     return (size_ == 0) ? 0 : kAllOnesWord >> (-size_ & (kIntBits - 1));
-  }
-
-  // Prefetches the bit at index.
-  void Prefetch(size_type index) const {
-    ABSL_HARDENING_ASSERT(index < size_);
-    PrefetchBit(map_, index);
   }
 
   bool Get(size_type index) const {
@@ -625,9 +604,6 @@ class BasicBitmap {
       return rv;
     }
 
-    // Lazy initialization of current_, updates bit_position_ to current bit.
-    size_type BitIndex() const;
-
     friend bool operator==(const BitIndexIter& a, const BitIndexIter& b) {
       return a.bit_position_ == b.bit_position_;
     }
@@ -742,11 +718,13 @@ class BasicBitmap {
   bool alloc_;      // whether or not *we* allocated the memory
 };
 
+std::ostream& WriteToOstream(std::ostream& out, const std::string& text);
+
 // Streams `bitmap.ToString()` to `out`.
 template <typename W>
 inline std::ostream& operator<<(std::ostream& out,
                                 const BasicBitmap<W>& bitmap) {
-  return out << bitmap.ToString();
+  return WriteToOstream(out, bitmap.ToString());
 }
 
 }  // namespace internal
