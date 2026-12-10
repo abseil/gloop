@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
@@ -157,6 +158,24 @@ void CpuSetClearSubset(const cpu_set_t* in, const cpu_set_t* to_clear,
   cpu_set_t cpu_set_tmp;
   CpuSetXor(&cpu_set_tmp, &cpu_set_all, to_clear);
   CpuSetAnd(result, in, &cpu_set_tmp);
+}
+
+void CpuSetRemove(int cpu_id, cpu_set_t* cpu_set) {
+  CHECK_GE(cpu_id, 0) << "cpu_id is negative";
+  CHECK_LT(cpu_id, CPU_SETSIZE) << "cpu_id is too large";
+  CPU_CLR(cpu_id, cpu_set);
+}
+
+void CpuSetInsert(int cpu_id, cpu_set_t* cpu_set) {
+  CHECK_GE(cpu_id, 0) << "cpu_id is negative";
+  CHECK_LT(cpu_id, CPU_SETSIZE) << "cpu_id is too large";
+  CPU_SET(cpu_id, cpu_set);
+}
+
+bool CpuSetContains(int cpu_id, const cpu_set_t* cpu_set) {
+  CHECK_GE(cpu_id, 0) << "cpu_id is negative";
+  CHECK_LT(cpu_id, CPU_SETSIZE) << "cpu_id is too large";
+  return CPU_ISSET(cpu_id, cpu_set) ? true : false;
 }
 
 bool CpuSetTestEmpty(const cpu_set_t* cpu_set) {

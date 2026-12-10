@@ -24,13 +24,12 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_OS_CORE_CPU_SET_TEST_UTIL_H_
 #define THIRD_PARTY_GLOOP_UTIL_OS_CORE_CPU_SET_TEST_UTIL_H_
 
-#include <cstdint>
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE 1  // Required as per the man page for CPU_SET.
+#endif
 #include <sched.h>
 
-#include <string>
-
-#include "gloop/util/os/core/cpu_set.h"
+#include <cstdint>
 
 // Equality operator. This is the minimum set of interfaces to support:
 //   EXPECT_EQ(expected_set, set);

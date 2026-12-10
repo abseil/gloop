@@ -19,7 +19,49 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
+)
+
+cc_library(
+    name = "cpu_set",
+    srcs = ["cpu_set.cc"],
+    hdrs = ["cpu_set.h"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/strings:string_view",
+        "@protobuf//:protobuf_lite",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "cpu_set_test",
+    srcs = ["cpu_set_test.cc"],
+    deps = [
+        ":cpu_set",
+        ":cpu_set_test_util",
+        ":test_cc_proto",
+        "//gloop:gloop_test_main",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "cpu_set_test_util",
+    testonly = 1,
+    srcs = ["cpu_set_test_util.cc"],
+    hdrs = ["cpu_set_test_util.h"],
+    deps = ["//gloop:enforce_gloop_support"],
+    implementation_deps = [
+        ":cpu_set",
+    ],
 )
 
 # POSIX-related wrappers and utilities.
@@ -29,8 +71,10 @@ cc_library(
     hdrs = ["syscalls.h"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+    implementation_deps = [
         "//gloop/base/scheduling",
-        "@abseil-cpp//absl/strings",
     ],
 )
 
@@ -49,51 +93,14 @@ cc_test(
     ],
 )
 
-cc_library(
-    name = "cpu_set_test_util",
+cc_proto_library(
+    name = "test_cc_proto",
     testonly = 1,
-    srcs = ["cpu_set_test_util.cc"],
-    hdrs = ["cpu_set_test_util.h"],
-    deps = [
-        ":cpu_set",
-        "//gloop:enforce_gloop_support",
-    ],
-)
-
-cc_library(
-    name = "cpu_set",
-    srcs = ["cpu_set.cc"],
-    hdrs = ["cpu_set.h"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/strings",
-        "@protobuf//:protobuf_lite",
-    ],
-)
-
-cc_test(
-    name = "cpu_set_test",
-    srcs = ["cpu_set_test.cc"],
-    deps = [
-        ":cpu_set",
-        ":cpu_set_test_util",
-        ":test_cc_proto",
-        "//gloop:gloop_test_main",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
+    deps = [":test_proto"],
 )
 
 proto_library(
     name = "test_proto",
     testonly = 1,
     srcs = ["test_proto.proto"],
-)
-
-cc_proto_library(
-    name = "test_cc_proto",
-    testonly = 1,
-    deps = [":test_proto"],
 )
