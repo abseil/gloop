@@ -22,10 +22,11 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
-# default_hdrs_check not set yet
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -55,9 +56,7 @@ cc_test(
     deps = [
         ":bitmap",
         "//gloop:gloop_test_main",
-        "//gloop/util/random:acmrandom",
         "@abseil-cpp//absl/base:dynamic_annotations",
-        "@abseil-cpp//absl/flags:flag",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],
