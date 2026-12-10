@@ -66,9 +66,7 @@
 #include <cstdint>
 #include <string>
 
-#include "absl/base/dynamic_annotations.h"
 #include "absl/base/nullability.h"
-#include "gloop/util/refcount/reftracker.h"
 
 namespace util {
 
@@ -161,12 +159,7 @@ class ReferenceCounted {
 
   // Return the current reference count. Useful only in unittests, where the
   // caller knows that nobody is modifying ref_ in the background.
-  int32_t Test_GetReferenceCount() const {
-    ABSL_ANNOTATE_IGNORE_READS_BEGIN();
-    int32_t value = ref_.load(std::memory_order_relaxed);
-    ABSL_ANNOTATE_IGNORE_READS_END();
-    return value;
-  }
+  int32_t Test_GetReferenceCount() const;
 
  protected:
   // Make destructor protected so that ReferenceCounted objects cannot
@@ -177,18 +170,12 @@ class ReferenceCounted {
   // Out-of-line state stored for modes other than UNTRACKED.
   // We store ReferenceCountedType in here so that we do not need
   // to waste any extra memory for UNTRACKED objects.
-  struct TrackedState {
-    explicit TrackedState(ReferenceCountedType t) : type(t) {}
-    const ReferenceCountedType type;
-    RefTracker owners;
-  };
+  struct TrackedState;
 
   TrackedState* absl_nullable const tracked_;  // NULL implies untracked
   mutable std::atomic<int32_t> ref_;
 
-  ReferenceCountedType type() const {
-    return (tracked_ == nullptr) ? UNTRACKED : tracked_->type;
-  }
+  ReferenceCountedType type() const;
 };
 
 // Convenience routine that does "obj->Ref()" iff obj is non-NULL.
