@@ -44,22 +44,22 @@
 
 #include <dirent.h>
 #include <poll.h>
-#include <sys/mount.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/types.h>
 #include <sys/uio.h>
+
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#else
+#include <sys/statfs.h>
+#endif
 
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
-#if !defined(__APPLE__)
-#include <sys/statfs.h>
-#endif
-#include <fcntl.h>
-#include <sys/statvfs.h>
-#include <sys/types.h>
-
 #include <string>
 
 #include "absl/strings/string_view.h"
