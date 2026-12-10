@@ -23,12 +23,14 @@ load(
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
     features = ["header_modules"],
 )
 
 cc_library(
     name = "time_unix_nanos",
+    srcs = ["time_unix_nanos.cc"],
     hdrs = ["time_unix_nanos.h"],
     # This library is intended to be used only in performance critical
     # low-level libraries. See time_unix_nanos.h for more information.
@@ -38,8 +40,10 @@ cc_library(
     ],
     deps = [
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/time",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log:check",
     ],
 )
 
