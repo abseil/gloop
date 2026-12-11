@@ -162,6 +162,10 @@ uint32_t TraceContext::TracerMask() const {
   return get_raw_tracer()->trace_mask();
 }
 
+base::TracerIds TraceContext::TracerIdsFromTracer(const base::Tracer& tracer) {
+  return tracer.GetTracerIdsForChildTracer();
+}
+
 void TraceContext::set_status(const absl::Status& status) const {
   if (InternalHasTracer()) {
     get_raw_tracer()->set_status(status);
