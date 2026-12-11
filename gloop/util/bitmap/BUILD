@@ -22,14 +22,16 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
-# default_hdrs_check not set yet
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
     name = "bitmap",
+    srcs = ["bitmap.cc"],
     hdrs = [
         "bitmap.h",
         "inlined_bitvector.h",
@@ -37,11 +39,9 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/base:prefetch",
         "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/numeric:bits",
-        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
     ],
 )
@@ -55,9 +55,7 @@ cc_test(
     deps = [
         ":bitmap",
         "//gloop:gloop_test_main",
-        "//gloop/util/random:acmrandom",
         "@abseil-cpp//absl/base:dynamic_annotations",
-        "@abseil-cpp//absl/flags:flag",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],

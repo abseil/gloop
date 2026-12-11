@@ -18,7 +18,6 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-//
 // An InlinedBitVector<NBITS> is a resizable bitvector that provides
 // storage for bitvectors of length <= NBITS inline without requiring
 // any heap allocation.  Typically NBITS is small (e.g., 128) so that
@@ -34,20 +33,16 @@
 #define THIRD_PARTY_GLOOP_UTIL_BITMAP_INLINED_BITVECTOR_H_
 
 #include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
-#include <ostream>
+#include <iosfwd>
 #include <string>
 #include <utility>
 
 #include "absl/base/optimization.h"
 #include "absl/log/check.h"
 #include "absl/numeric/bits.h"
-#include "absl/strings/str_cat.h"
 #include "absl/types/span.h"
 #include "gloop/util/bitmap/bitmap.h"
 
@@ -329,8 +324,7 @@ inline InlinedBitVector<NBITS>::InlinedBitVector(
 }
 
 template <size_t NBITS>
-inline InlinedBitVector<NBITS>&
-InlinedBitVector<NBITS>::InlinedBitVector::operator=(
+inline InlinedBitVector<NBITS>& InlinedBitVector<NBITS>::operator=(
     const InlinedBitVector& other) noexcept {
   if (this != &other) {
     // Potential improvement: resize() zeroes new words, which is unnecessary
@@ -577,7 +571,7 @@ std::string InlinedBitVector<NBITS>::ToString() const {
     if (r.size() > 1) {
       r.push_back(',');
     }
-    absl::StrAppend(&r, i);
+    r.append(std::to_string(i));
   }
   r.push_back('}');
   return r;
@@ -675,7 +669,7 @@ inline bool InlinedBitVector<NBITS>::Invariants() const {
 template <size_t NBITS>
 inline std::ostream& operator<<(std::ostream& out,
                                 const InlinedBitVector<NBITS>& vec) {
-  return out << vec.ToString();
+  return internal::WriteToOstream(out, vec.ToString());
 }
 
 }  // namespace bitmap
