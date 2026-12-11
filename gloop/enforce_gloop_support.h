@@ -18,7 +18,7 @@
 #ifndef THIRD_PARTY_GLOOP_ENFORCE_GLOOP_SUPPORT_H_
 #define THIRD_PARTY_GLOOP_ENFORCE_GLOOP_SUPPORT_H_
 
-#include <cstddef>
+#include <cstddef>  // IWYU pragma: keep
 
 #ifdef __linux__
 #include <linux/version.h>
