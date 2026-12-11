@@ -93,7 +93,6 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
-        "@abseil-cpp//absl/meta:type_traits",
     ],
 )
 
@@ -103,6 +102,7 @@ cc_test(
     srcs = ["reffed_ptr_test.cc"],
     visibility = ["//visibility:private"],
     deps = [
+        ":reference_counted",
         ":reffed_ptr",
         "//gloop:gloop_test_main",
         "@abseil-cpp//absl/base:core_headers",

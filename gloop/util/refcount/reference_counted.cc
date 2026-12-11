@@ -20,13 +20,23 @@
 
 #include "gloop/util/refcount/reference_counted.h"
 
+#include <stdint.h>
+
 #include <atomic>
 #include <string>
 
+#include "absl/base/dynamic_annotations.h"
 #include "absl/log/check.h"
 #include "absl/strings/str_format.h"
+#include "gloop/util/refcount/reftracker.h"
 
 namespace util {
+
+struct ReferenceCounted::TrackedState {
+  explicit TrackedState(ReferenceCountedType t) : type(t) {}
+  const ReferenceCountedType type;
+  RefTracker owners;
+};
 
 ReferenceCounted::ReferenceCounted() : tracked_(nullptr), ref_(1) {}
 
@@ -107,6 +117,17 @@ std::string ReferenceCounted::ListOwners() const {
 
 bool ReferenceCounted::RefIsUnique() const {
   return ref_.load(std::memory_order_acquire) == 1;
+}
+
+int32_t ReferenceCounted::Test_GetReferenceCount() const {
+  ABSL_ANNOTATE_IGNORE_READS_BEGIN();
+  int32_t value = ref_.load(std::memory_order_relaxed);
+  ABSL_ANNOTATE_IGNORE_READS_END();
+  return value;
+}
+
+ReferenceCountedType ReferenceCounted::type() const {
+  return (tracked_ == nullptr) ? UNTRACKED : tracked_->type;
 }
 
 }  // namespace util
