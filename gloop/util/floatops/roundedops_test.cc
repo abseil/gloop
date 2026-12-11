@@ -21,7 +21,6 @@
 #include "gloop/util/floatops/roundedops.h"
 
 #include <cmath>
-#include <cstdint>
 #include <limits>
 #include <set>
 #include <vector>

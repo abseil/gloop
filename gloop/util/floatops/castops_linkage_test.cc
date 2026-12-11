@@ -22,3 +22,5 @@
 // functions defined in it violate the one definition rule (it is linked into
 // the castops_test target along with another cc file that imports the same
 // header).
+
+#include "gloop/util/floatops/castops.h"  // IWYU pragma: keep
