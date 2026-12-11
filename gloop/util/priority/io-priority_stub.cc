@@ -21,6 +21,8 @@
 // Stub implementation of io-priority.h, used to make it compile but be a no-op
 // on non-Linux systems.
 
+#include <sys/types.h>
+
 #include <string>
 
 #include "absl/flags/flag.h"
