@@ -147,18 +147,13 @@
 #include <cstddef>
 #include <functional>
 #include <iterator>
-#include <map>
 #include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-#include "absl/log/check.h"
-#include "absl/log/die_if_null.h"
-#include "absl/memory/memory.h"
 #include "absl/status/status.h"
-#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "gloop/strings/bytestream.h"
 
@@ -330,6 +325,10 @@ template <class T>
 inline constexpr bool is_map_like<T, std::void_t<typename T::mapped_type,  //
                                                  typename T::key_type>> = true;
 
+std::unique_ptr<strings::ByteSink> WrapSinkOrDie(strings::ByteSink* sink);
+absl::Status MakeFieldCountError(size_t expected, size_t actual);
+void CheckWriteRecordOk(const absl::Status& status);
+
 }  // namespace internal
 
 // Implementation of a FieldOrder functor that returns the fields in the order
@@ -422,13 +421,12 @@ Writer<FieldOrder>::Writer(
 template <typename FieldOrder>
 Writer<FieldOrder>::Writer(size_t num_fields, FieldOrder order,
                            strings::ByteSink* sink)
-    : Writer(num_fields, order, absl::WrapUnique(ABSL_DIE_IF_NULL(sink))) {}
+    : Writer(num_fields, order, internal::WrapSinkOrDie(sink)) {}
 
 template <typename FieldOrder>
 Writer<FieldOrder>::Writer(size_t num_fields, FieldOrder order,
                            char field_delimiter, strings::ByteSink* sink)
-    : Writer(num_fields, order, field_delimiter,
-             absl::WrapUnique(ABSL_DIE_IF_NULL(sink)),
+    : Writer(num_fields, order, field_delimiter, internal::WrapSinkOrDie(sink),
              StandardFieldFormatter(field_delimiter)) {}
 
 template <typename FieldOrder>
@@ -436,8 +434,8 @@ Writer<FieldOrder>::Writer(
     size_t num_fields, FieldOrder order, char field_delimiter,
     strings::ByteSink* sink,
     std::function<void(absl::string_view, strings::ByteSink*)> field_formatter)
-    : Writer(num_fields, order, field_delimiter,
-             absl::WrapUnique(ABSL_DIE_IF_NULL(sink)), field_formatter) {}
+    : Writer(num_fields, order, field_delimiter, internal::WrapSinkOrDie(sink),
+             field_formatter) {}
 
 // Writes record to sink
 template <typename FieldOrder>
@@ -448,8 +446,7 @@ absl::Status Writer<FieldOrder>::WriteRecord(const C& record) {
 
   // Verify the record size
   if (num_fields_ != ordered_record.size()) {
-    status_ = absl::InvalidArgumentError(absl::StrCat(
-        "Expected ", num_fields_, " fields but got ", ordered_record.size()));
+    status_ = internal::MakeFieldCountError(num_fields_, ordered_record.size());
     return status_;
   }
 
@@ -509,7 +506,7 @@ std::string WriteRecordToString(const SeqCont& record, char field_delimiter) {
   Writer<DefaultOrder> writer(record.size(), DefaultOrder(), field_delimiter,
                               new strings::StringByteSink(&out));
   // this write should never fail, so ensure it
-  CHECK_OK(writer.WriteRecord(record));
+  internal::CheckWriteRecordOk(writer.WriteRecord(record));
   // remove the terminating newline added by WriteRecord
   out.resize(out.size() - 1);
   return out;

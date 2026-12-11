@@ -19,6 +19,7 @@ package(
     default_applicable_licenses = ["//gloop:license"],
     default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -34,10 +35,12 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/strings:bytestream",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+    implementation_deps = [
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/log:die_if_null",
-        "@abseil-cpp//absl/memory",
-        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
     ],
 )
@@ -51,6 +54,7 @@ cc_test(
         ":csv",
         "//gloop:gloop_test_main",
         "//gloop/strings:bytestream",
+        "//gloop/strings:join",
         "//gloop/strings:split",
         "//gloop/util/gtl:unique_array",
         "@abseil-cpp//absl/status",
