@@ -460,6 +460,63 @@ TEST(IPAddressTest, EmptyStrings) {
   EXPECT_FALSE(StringToIPAddress(empty, &ip));
 }
 
+TEST(IPAddressTest, ParsingEdgeCases) {
+  // High-bit / signed-char regression guard.
+  constexpr absl::string_view kBad[] = {
+      ":",
+      ":::",
+      ":1",
+      "1:",
+      "1:::",
+      "1::2::3",
+      "1:2:3:4:5:6:7",
+      "1:2:3:4:5:6:7:",
+      "1:2:3:4:5:6:7:8:",
+      "1:2:3:4:5:6:7:8::",
+      "::1:2:3:4:5:6:7:8",
+      "1:2:3:4::5:6:7:8",
+      "12345::1",
+      "::12345",
+      "::1.2.3",
+      "::1.2.3.4.",
+      "::1.2.3.4:5",
+      "::a.2.3.4",
+      "::01.2.3.4",
+      "::256.2.3.4",
+      "1:2:3:4:5:6:7:1.2.3.4",
+      " 1::2",
+      "1::2 ",
+      "1\xff::2",
+      "....",
+      ".1.2.3.4",
+      "1.2.3.4.",
+      "1.2..4",
+      "1.2.3.4.5",
+      "01.2.3.4",
+      "1.2.3.00",
+      "1.2.3.256",
+      "1.2.3.0001",
+      "1.2.3.-4",
+      "1.2.3.a",
+  };
+  for (absl::string_view bad : kBad) {
+    IPAddress ip;
+    EXPECT_FALSE(StringToIPAddress(bad, &ip)) << bad;
+  }
+
+  EXPECT_EQ(StringToIPAddressOrDie("::1.2.3.4").ToPackedString(),
+            StringToIPAddressOrDie("::102:304").ToPackedString());
+  EXPECT_EQ(StringToIPAddressOrDie("0:0:0:0:0:fFFf:255.0.10.99"),
+            StringToIPAddressOrDie("::FFFF:ff00:0a63"));
+  EXPECT_EQ(StringToIPAddressOrDie("AbCd:eF09::1:2:3:4:5"),
+            StringToIPAddressOrDie("abcd:ef09:0:1:2:3:4:5"));
+  EXPECT_EQ(StringToIPAddressOrDie("1:2:3:4:5:6:7::").ToString(),
+            "1:2:3:4:5:6:7:0");
+  EXPECT_EQ(StringToIPAddressOrDie("255.255.255.255").ToString(),
+            "255.255.255.255");
+  EXPECT_EQ(StringToIPAddressOrDie("0.0.0.0").ToString(), "0.0.0.0");
+}
+
 TEST(IPAddressTest, SameAsInetNToP6) {
   // Test that for various classes of IP addresses IPAddress::ToString generates
   // the same result as inet_ntop.  Assumes all test cases are in canonical
@@ -5216,6 +5273,91 @@ void BM_StringToIPAddress_StringView(benchmark::State& state) {
   }
 }
 BENCHMARK(BM_StringToIPAddress_StringView)->Arg(4)->Arg(6);
+
+// Parses varying inputs chosen unpredictably to defeat TAGE memorization of
+// nibble class, octet/hextet width, and terminator positions that would
+// otherwise flatter a fixed input or short repeating corpus.
+void BM_StringToIPAddress_Random(benchmark::State& state) {
+  const int ip_version = state.range(0);
+  constexpr uint32_t kPool = 4096;
+  constexpr size_t kStride = 48;
+  std::vector<char> arena(kPool * kStride);
+  std::vector<uint8_t> lens(kPool);
+  std::mt19937_64 rng(0xC0FFEE1234ULL);
+  for (uint32_t i = 0; i < kPool; ++i) {
+    std::string s;
+    if (ip_version == 4) {
+      in_addr a;
+      // Bias some octets small so 1/2/3-digit widths are all common.
+      uint8_t b[4];
+      uint64_t r = rng();
+      for (int o = 0; o < 4; ++o) {
+        const uint8_t raw = static_cast<uint8_t>(r);
+        r >>= 8;
+        const int mode = (r >> (o * 2)) & 3;
+        b[o] = mode == 0 ? raw % 10 : (mode == 1 ? raw % 100 : raw);
+      }
+      memcpy(&a.s_addr, b, 4);
+      s = IPAddress(a).ToString();
+    } else {
+      in6_addr a{};
+      const int kind = i % 8;
+      if (kind == 0) {
+        const uint64_t lo = rng();
+        a.s6_addr[10] = 0xff;
+        a.s6_addr[11] = 0xff;
+        memcpy(&a.s6_addr[12], &lo, 4);
+      } else {
+        // Variable hextet widths and 0 runs for realistic compression.
+        const int populated = kind <= 2 ? 3 + kind : 8;
+        for (int h = 0; h < populated; ++h) {
+          const uint64_t r = rng();
+          const int bits = 1 + static_cast<int>(r & 15);
+          const uint16_t hv =
+              static_cast<uint16_t>((r >> 8) & ((1u << bits) - 1));
+          const int slot = (populated < 8 && h == populated - 1) ? 7 : h;
+          a.s6_addr[2 * slot] = hv >> 8;
+          a.s6_addr[2 * slot + 1] = hv & 0xff;
+        }
+      }
+      s = IPAddress(a).ToString();
+    }
+    CHECK_LE(s.size(), kStride);
+    memcpy(&arena[i * kStride], s.data(), s.size());
+    lens[i] = static_cast<uint8_t>(s.size());
+  }
+  IPAddress ip;
+  uint32_t st = 0x1234567u;
+  for (auto _ : state) {
+    // Cheap xorshift avoids the short period of `idx = (idx + 1) & mask`,
+    // which Zen4 TAGE can memorize across thousands of iterations.
+    st ^= st << 13;
+    st ^= st >> 17;
+    st ^= st << 5;
+    const uint32_t idx = st & (kPool - 1);
+    absl::string_view sv(&arena[idx * kStride], lens[idx]);
+    benchmark::DoNotOptimize(sv);
+    benchmark::DoNotOptimize(StringToIPAddress(sv, &ip));
+  }
+  benchmark::DoNotOptimize(ip);
+}
+BENCHMARK(BM_StringToIPAddress_Random)->Arg(4)->Arg(6);
+
+void BM_StringToIPAddress_Invalid(benchmark::State& state) {
+  static constexpr absl::string_view kBad[] = {
+      "example.com", "not-an-ip", "2001:db8::g",     "1.2.3.256",
+      "[::1]:80",    "localhost", "abcd:efgh::1234", "999.999.999.999",
+  };
+  IPAddress ip;
+  int idx = 0;
+  for (auto _ : state) {
+    absl::string_view sv = kBad[idx];
+    benchmark::DoNotOptimize(sv);
+    benchmark::DoNotOptimize(StringToIPAddress(sv, &ip));
+    idx = (idx + 1) & 7;
+  }
+}
+BENCHMARK(BM_StringToIPAddress_Invalid);
 
 void BM_IPRangeConstruction(benchmark::State& state) {
   const int ip_version = state.range(0);

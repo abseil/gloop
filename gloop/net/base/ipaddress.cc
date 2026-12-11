@@ -527,147 +527,157 @@ namespace {
 // supported by `inet_pton(AF_INET, ...)`.  Returns true on success.
 // Contents of `*addr` are unspecified on failure.
 bool StringToInAddr(absl::string_view ip, in_addr* absl_nonnull addr) {
-  // Whether a digit has been seen in the current field.  This is reset to
-  // `false` when we encounter a dot.
-  bool saw_digit = false;
-  // Number of octets for which parsing has completed.
-  int num_octets = 0;
-  // Current octet value.  Must be larger than uint8_t to detect octets
-  // that are out of range.
-  uint32_t octet_val = 0;
+  if (ABSL_PREDICT_FALSE(ip.size() < 7 || ip.size() > 15)) return false;
+
+  const char* p = ip.data();
+  const char* const end = p + ip.size();
   // IPv4 bytes in network order.
   uint8_t ip_bytes[4];
 
-  for (const char ch : ip) {
-    if (ch >= '0' && ch <= '9') {
-      // Initial 0s are not allowed.
-      if (ABSL_PREDICT_FALSE(saw_digit && octet_val == 0)) return false;
+  for (int octet = 0; octet < 4; ++octet) {
+    if (ABSL_PREDICT_FALSE(p == end)) return false;
+    uint32_t val = static_cast<uint8_t>(*p) - '0';
+    if (ABSL_PREDICT_FALSE(val > 9)) return false;
+    ++p;
 
-      octet_val = 10 * octet_val + (ch - '0');
-      saw_digit = true;
+    if (uint32_t d; p != end && (d = static_cast<uint8_t>(*p) - '0') <= 9) {
+      // Leading zeros are not allowed.
+      if (ABSL_PREDICT_FALSE(val == 0)) return false;
+      val = val * 10 + d;
+      ++p;
+      if (p != end && (d = static_cast<uint8_t>(*p) - '0') <= 9) {
+        val = val * 10 + d;
+        ++p;
+        if (ABSL_PREDICT_FALSE(val > 255)) return false;
+      }
+    }
 
-      if (ABSL_PREDICT_FALSE(octet_val > 255)) return false;
-    } else if (ch == '.' && saw_digit) {
-      // Too many dots.
-      if (ABSL_PREDICT_FALSE(num_octets == 3)) return false;
-      ip_bytes[num_octets] = octet_val;
-      ++num_octets;
-      octet_val = 0;
-      saw_digit = false;
-    } else {
-      // Bad char or '.' without preceding digit.
-      return false;
+    ip_bytes[octet] = static_cast<uint8_t>(val);
+    if (octet < 3) {
+      // Also rejects a 4th digit in this octet.
+      if (ABSL_PREDICT_FALSE(p == end || *p != '.')) return false;
+      ++p;
     }
   }
 
-  // The last octet should be "in progress".
-  if (ABSL_PREDICT_FALSE(num_octets < 3)) return false;
-  if (ABSL_PREDICT_FALSE(!saw_digit)) return false;
-  // Store final octet.  This is usually stored with '.' handling, but there is
-  // no trailing '.'.
-  ip_bytes[3] = octet_val;
-  memcpy(&addr->s_addr, &ip_bytes, sizeof(ip_bytes));
+  if (ABSL_PREDICT_FALSE(p != end)) return false;
+  memcpy(&addr->s_addr, ip_bytes, sizeof(ip_bytes));
   return true;
 }
 
-// Parses a single hex digit.  Returns its numeric value, or -1 on failure.
-int HexDigitValue(char ch) {
-  if ('0' <= ch && ch <= '9') return ch - '0';
-  if ('a' <= ch && ch <= 'f') return ch - 'a' + 10;
-  if ('A' <= ch && ch <= 'F') return ch - 'A' + 10;
-  return -1;
+struct HexTable {
+  int8_t v[256];
+};
+
+constexpr HexTable MakeHexTable() {
+  HexTable t = {};
+  for (int c = 0; c < 256; ++c) t.v[c] = -1;
+  for (int c = '0'; c <= '9'; ++c) t.v[c] = static_cast<int8_t>(c - '0');
+  for (int c = 'a'; c <= 'f'; ++c) t.v[c] = static_cast<int8_t>(c - 'a' + 10);
+  for (int c = 'A'; c <= 'F'; ++c) t.v[c] = static_cast<int8_t>(c - 'A' + 10);
+  return t;
 }
+
+// -1 for non-hex, else 0..15.  Avoids branchy digit-vs-letter classification
+// per nibble, which mispredicts heavily on arbitrary hex content.
+constexpr HexTable kHexTable = MakeHexTable();
 
 // Parses an IPv6 address in RFC 4291 format.  This is the same format
 // supported by `inet_pton(AF_INET6, ...)`.  Returns true on success.
 // Contents of `*addr` are unspecified on failure.
 bool StringToIn6Addr(absl::string_view ip, in6_addr* absl_nonnull addr) {
-  // Shortest valid IPv6 address is "::".
-  if (ABSL_PREDICT_FALSE(ip.length() < 2)) return false;
+  // Shortest valid IPv6 is "::"; longest embeds an IPv4 tail in 45 chars.
+  if (ABSL_PREDICT_FALSE(ip.size() < 2 || ip.size() > 45)) return false;
 
-  auto it = ip.begin();
-  const auto end = ip.end();
+  const char* p = ip.data();
+  const char* const end = p + ip.size();
 
-  if (*it == ':') {
-    // Leading colon must be followed by another one.  In order to simplify
-    // the loop below, we process the first colon here *without setting
-    // `double_colon_field_index`.  This way, in the loop below, we can
-    // assume that a colon with `num_nibbles == 0` means a double colon.
-    ++it;
-    if (ABSL_PREDICT_FALSE(it == end || *it != ':')) return false;
-  }
-
-  // The index of the current colon-separated fields we are parsing.
+  // Number of completed colon-separated 16-bit fields (ignoring "::" gap).
   int field_index = 0;
-  // Value of the current colon-separated field.
-  uint_fast16_t field_val = 0;
-  // Number of nibbles parsed in current colon-separated field.
-  int num_nibbles = 0;
-
-  // We need to remember the beginning of the current colon-separated field
-  // so we can re-start parsing an IPv4 address if a dot is encountered.
-  auto field_begin = ip.begin();
   // If non-negative, the field index of "::".  This is needed so we can
   // insert zeros after we're done parsing the string.
   int double_colon_field_index = -1;
   uint8_t ip_bytes[16];
 
-  for (; it != end; ++it) {
-    const char ch = *it;
-    if (const int nibble_val = HexDigitValue(ch); nibble_val >= 0) {
-      if (ABSL_PREDICT_FALSE(num_nibbles == 4)) return false;
-      field_val <<= 4;
-      field_val |= nibble_val;
-      ++num_nibbles;
-    } else if (ch == ':') {
-      // Remember the next position in case we need to restart with IPv4
-      // parsing.
-      field_begin = it + 1;
-
-      if (num_nibbles == 0) {
-        // Double colon.  Multiple double colons is an error.
-        if (ABSL_PREDICT_FALSE(double_colon_field_index >= 0)) return false;
-        double_colon_field_index = field_index;
-      } else {
-        // Single trailing colon is not allowed.
-        if (ABSL_PREDICT_FALSE(field_begin == end)) return false;
-        // Colon after all fields are done is not allowed.
-        if (ABSL_PREDICT_FALSE(field_index == 7)) return false;
-        // Write completed field.
-        ip_bytes[2 * field_index] = (field_val >> 8) & 0xFF;
-        ip_bytes[2 * field_index + 1] = field_val & 0xFF;
-        ++field_index;
-        field_val = 0;
-        num_nibbles = 0;
-      }
-    } else if (in_addr addr4;
-               ch == '.' && field_index <= 6 &&
-               // TODO: Switch to `string_view(field_begin, end)`
-               // when we can depend on C++20.
-               StringToInAddr(
-                   absl::string_view(&*field_begin, end - field_begin),
-                   &addr4)) {
-      // `ip_bytes[2 * field_index]` is not 4-byte aligned, so we can't pass
-      // that directly to `StringToInAddr`.  Parsing into a temporary
-      // `in_addr` and copying is ~3.5% faster than having an having a
-      // version of `StringToInAddr` that deals with unaligned output.
-      // `field_index <= 6` ensures there are >= 4 bytes available.
-      static_assert(sizeof(addr4) == 4);
-      memcpy(&ip_bytes[2 * field_index], &addr4, sizeof(addr4));
-      field_index += 2;
-      num_nibbles = 0;
-      break;
-    } else {
-      return false;
+  if (*p == ':') {
+    // Leading colon must be followed by another one.
+    if (ABSL_PREDICT_FALSE(p[1] != ':')) return false;
+    p += 2;
+    double_colon_field_index = 0;
+    if (p == end) {
+      memset(&addr->s6_addr, 0, sizeof(addr->s6_addr));
+      return true;
     }
   }
 
-  // Store the current field, if any.
-  if (num_nibbles > 0) {
-    DCHECK_LE(field_index, 7);
-    ip_bytes[2 * field_index] = (field_val >> 8) & 0xFF;
-    ip_bytes[2 * field_index + 1] = field_val & 0xFF;
-    ++field_index;
+  for (;;) {
+    // Invariant: `p < end` and `field_index <= 7`.
+    int v = kHexTable.v[static_cast<uint8_t>(*p)];
+    if (v < 0) {
+      // A ':' here is the second colon of "::" (the first was consumed as the
+      // separator of the previous field, or a stray bad case).  Multiple "::"
+      // in one address is an error.
+      if (*p == ':' && double_colon_field_index < 0) {
+        double_colon_field_index = field_index;
+        ++p;
+        if (p == end) break;  // trailing "::"
+        v = kHexTable.v[static_cast<uint8_t>(*p)];
+        if (ABSL_PREDICT_FALSE(v < 0)) return false;
+      } else {
+        return false;
+      }
+    }
+
+    // Remember the start of the field to re-parse as IPv4 if a dot follows.
+    const char* const field_begin = p;
+    uint32_t field_val = v;
+    ++p;
+    if (p != end && (v = kHexTable.v[static_cast<uint8_t>(*p)]) >= 0) {
+      field_val = (field_val << 4) | v;
+      ++p;
+      if (p != end && (v = kHexTable.v[static_cast<uint8_t>(*p)]) >= 0) {
+        field_val = (field_val << 4) | v;
+        ++p;
+        if (p != end && (v = kHexTable.v[static_cast<uint8_t>(*p)]) >= 0) {
+          field_val = (field_val << 4) | v;
+          ++p;
+        }
+      }
+    }
+
+    if (p == end) {
+      ip_bytes[2 * field_index] = static_cast<uint8_t>(field_val >> 8);
+      ip_bytes[2 * field_index + 1] = static_cast<uint8_t>(field_val);
+      ++field_index;
+      break;
+    }
+
+    if (ABSL_PREDICT_TRUE(*p == ':')) {
+      // Colon after all 8 fields are done is not allowed.
+      if (ABSL_PREDICT_FALSE(field_index == 7)) return false;
+      ip_bytes[2 * field_index] = static_cast<uint8_t>(field_val >> 8);
+      ip_bytes[2 * field_index + 1] = static_cast<uint8_t>(field_val);
+      ++field_index;
+      ++p;
+      // Single trailing colon is not allowed.
+      if (ABSL_PREDICT_FALSE(p == end)) return false;
+      continue;
+    }
+
+    if (in_addr addr4;
+        *p == '.' && field_index <= 6 &&
+        StringToInAddr(absl::string_view(field_begin, end - field_begin),
+                       &addr4)) {
+      // `ip_bytes[2 * field_index]` is not 4-byte aligned, so parse into a
+      // temporary `in_addr` and copy.  `field_index <= 6` ensures room.
+      static_assert(sizeof(addr4) == 4);
+      memcpy(&ip_bytes[2 * field_index], &addr4, sizeof(addr4));
+      field_index += 2;
+      break;
+    }
+
+    // Bad char, 5th nibble in a field, or invalid embedded v4.
+    return false;
   }
 
   // Handle double colon.
@@ -683,24 +693,31 @@ bool StringToIn6Addr(absl::string_view ip, in6_addr* absl_nonnull addr) {
   }
 
   if (ABSL_PREDICT_FALSE(field_index != 8)) return false;
-  memcpy(&addr->s6_addr, &ip_bytes, sizeof(ip_bytes));
+  memcpy(&addr->s6_addr, ip_bytes, sizeof(ip_bytes));
   return true;
 }
 
 }  // namespace
 
 bool StringToIPAddress(absl::string_view str, IPAddress* out) {
-  // These calls may happen in either order.  It takes 1-4 chars to
-  // identify an IPv6 address passed to StringToInAddr, and 2-4 chars to
-  // identify an IPv4 address passed to StringToIn6Addr.
-  // TODO: Determine the frequency of v4 vs v6 calls and possibly
-  // swap order if that will be faster.
-  in_addr addr4;
-  if (StringToInAddr(str, &addr4)) {
-    if (out) {
-      *out = IPAddress(addr4);
+  // No valid textual address parses as both v4 and v6, so dispatch to exactly
+  // one parser instead of trying v4-then-v6.  A v4 address is 7-15 chars with
+  // no colons; any v6 address has a colon within the first 5 chars since a
+  // field is at most 4 hex digits.
+  if (str.size() >= 7 && str.size() <= 15) {
+    const char* const p = str.data();
+    const bool has_colon = (p[0] == ':') | (p[1] == ':') | (p[2] == ':') |
+                           (p[3] == ':') | (p[4] == ':');
+    if (!has_colon) {
+      in_addr addr4;
+      if (StringToInAddr(str, &addr4)) {
+        if (out) {
+          *out = IPAddress(addr4);
+        }
+        return true;
+      }
+      return false;
     }
-    return true;
   }
 
   in6_addr addr6;
