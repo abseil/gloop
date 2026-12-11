@@ -31,6 +31,8 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "gloop/perftools/tracing/tracing.h"
+#include "gloop/perftools/tracing/tracing_base.h"
 
 template <typename T>
 class ThreadWorkerQueue {
@@ -143,9 +145,10 @@ class ProducerConsumerQueue : public ThreadWorkerQueue<T> {
   Waiter* TopWaiter() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
   void PushWaiter(Waiter* waiter) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
-  absl::Mutex mutex_;                        // The protecting lock
-  const int64_t capacity_;                   // Capacity of "queue"
-  int num_waiters_ ABSL_GUARDED_BY(mutex_);  // the number of waiters
+  absl::Mutex mutex_;                                // The protecting lock
+  const int64_t capacity_;                           // Capacity of "queue"
+  int num_waiters_ ABSL_GUARDED_BY(mutex_);          // the number of waiters
+  int num_put_waiters_ ABSL_GUARDED_BY(mutex_) = 0;  // waiters blocked in Put
   Waiter waiters_
       ABSL_GUARDED_BY(mutex_);  // doubly-linked LIFO of threads waiting
   absl::CondVar wait_nonfull_
@@ -194,6 +197,9 @@ void ProducerConsumerQueue<T>::InternalPut(T elem) {
   // anyone. If there are waiters we wake the last inserted waiter. Note that
   // we can signal this waiter multiple times. This is not only ok but it is
   // crucial to reduce spurious wakeups.
+  if (num_waiters_ > 0) {
+    perftools::tracing::TraceSignal(TopWaiter(), "ProducerConsumerQueue");
+  }
   TopWaiter()->cv.Signal();
 }
 
@@ -210,10 +216,16 @@ T ProducerConsumerQueue<T>::RemoveElement() {
   // Be careful: have to signal every time we remove an element,
   // or do something more complicated with broadcasts.
   if (IsLimitedCapacity()) {
+    if (num_put_waiters_ > 0) {
+      perftools::tracing::TraceSignal(&wait_nonfull_, "ProducerConsumerQueue");
+    }
     wait_nonfull_.Signal();
   }
 
   if (count_.load(std::memory_order_relaxed) > 0) {
+    if (num_waiters_ > 0) {
+      perftools::tracing::TraceSignal(TopWaiter(), "ProducerConsumerQueue");
+    }
     TopWaiter()->cv.Signal();
   }
 
@@ -238,10 +250,15 @@ void ProducerConsumerQueue<T>::Put(T elem) {
   // Wait for queue to be not-full
   absl::MutexLock m(mutex_);
 
-  if (IsLimitedCapacity()) {
-    while (count_.load(std::memory_order_relaxed) >= capacity_) {
+  if (IsLimitedCapacity() &&
+      count_.load(std::memory_order_relaxed) >= capacity_) {
+    perftools::tracing::TraceScopedWait wait(&wait_nonfull_,
+                                             "ProducerConsumerQueue::Put");
+    ++num_put_waiters_;
+    do {
       wait_nonfull_.Wait(&mutex_);
-    }
+    } while (count_.load(std::memory_order_relaxed) >= capacity_);
+    --num_put_waiters_;
   }
   InternalPut(std::move(elem));
 }
@@ -285,6 +302,8 @@ T ProducerConsumerQueue<T>::Get() {
   absl::MutexLock m(mutex_);
   if (count_.load(std::memory_order_relaxed) == 0) {
     Waiter self;
+    perftools::tracing::TraceScopedWait wait(&self,
+                                             "ProducerConsumerQueue::Get");
     PushWaiter(&self);
     do {
       self.cv.Wait(&mutex_);
@@ -302,6 +321,8 @@ bool ProducerConsumerQueue<T>::GetWithTimeout(T* result, int64_t ms) {
 
   if (count_.load(std::memory_order_relaxed) == 0) {
     Waiter self;
+    perftools::tracing::TraceScopedWait wait(
+        &self, "ProducerConsumerQueue::GetWithTimeout");
     PushWaiter(&self);
     do {
       if (self.cv.WaitWithDeadline(&mutex_, deadline)) {
@@ -313,6 +334,7 @@ bool ProducerConsumerQueue<T>::GetWithTimeout(T* result, int64_t ms) {
           break;
         }
         RemoveWaiter(&self);
+        wait.SetBarrierId(perftools::tracing::kNoBarrierId);
         return false;
       }
     } while (count_.load(std::memory_order_relaxed) == 0);
