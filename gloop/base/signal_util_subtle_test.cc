@@ -567,8 +567,6 @@ restart:
 }
 
 TEST_F(UtilInternalTest, ScopedAffinityMask) {
-  auto original_cpus = AllowedCpus();
-
 restart:
   std::vector<int> original_affinity = AllowedCpus(), temporary_affinity;
 
