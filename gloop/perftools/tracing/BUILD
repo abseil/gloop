@@ -267,13 +267,6 @@ cc_library(
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
     ],
-    # Force-link the strong AbslInternalTrace* overrides on Linux where
-    # --warn-backrefs is enabled, while keeping non-Linux (e.g., mobile) lazy
-    # to avoid pulling tracing_base's static initializer into unused targets.
-    alwayslink = select({
-        "@platforms//os:linux": True,
-        "//conditions:default": False,
-    }),
 )
 
 cc_test(
