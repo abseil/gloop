@@ -946,20 +946,6 @@ TEST_P(IntervalTreeTest, TestStringsResetRange) {
   EXPECT_THAT(strIter2.Prev(), NodeValue("c2"));
   EXPECT_THAT(strIter2.Prev(), NodeValue("c3"));
   EXPECT_THAT(strIter2.Prev(), NodeValue("c4"));
-
-  strIter2.ResetRange(1, 1);
-  EXPECT_THAT(strIter2.Prev(), NodeValue("a7"));
-  ASSERT_TRUE(str.CheckInvariants());
-
-  strIter2.ResetRange(2, 2);
-  EXPECT_THAT(strIter2.Next(), NodeValue("bd"));
-  ASSERT_TRUE(str.CheckInvariants());
-
-  EXPECT_THAT(strIter2.Next(), NodeValue("b1"));
-  ASSERT_TRUE(str.CheckInvariants());
-
-  strIter2.ResetRange(3, 3);
-  EXPECT_THAT(strIter2.Next(), NodeValue("c5"));
   ASSERT_TRUE(str.CheckInvariants());
 }
 
@@ -1002,8 +988,7 @@ TEST_P(IntervalTreeTest, TestStringsAlternateConstructors) {
   EXPECT_THAT(c5_node, NodeValue("c5"));
 
   IntervalIterator<int, std::string> strIter4(&str, c5_node);
-  strIter4.ResetRange(2, 4);
-  EXPECT_THAT(strIter4.Next(), NodeValue("c4"));
+  EXPECT_THAT(strIter4.Get(), NodeValue("c5"));
 
   IntervalIterator<int, std::string> strIter5(&str, 2, 3);
   EXPECT_THAT(strIter5.Get(), NodeValue("b1"));

@@ -17,13 +17,16 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 # Description: Utilities for interval tree
 
 cc_library(
     name = "intervaltree",
+    srcs = ["intervaltree.cc"],
     hdrs = [
         "intervaltree.h",
         "intervaltree-inl.h",
@@ -32,8 +35,10 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "//gloop/base:arena",
         "//gloop/base:arena_allocator",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:die_if_null",
     ],
 )
@@ -50,7 +55,6 @@ cc_test(
         "@abseil-cpp//absl/container:node_hash_map",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/log:flags",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/random",
         "@abseil-cpp//absl/strings",

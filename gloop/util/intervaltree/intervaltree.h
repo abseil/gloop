@@ -108,11 +108,19 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/log/check.h"
 #include "gloop/base/arena.h"
 #include "gloop/base/arena_allocator.h"
+
+namespace util_intervaltree_internal {
+
+UnsafeArena* DieIfNullArena(UnsafeArena* arena);
+void LogIteratorAlreadyEnded();
+
+}  // namespace util_intervaltree_internal
 
 template <typename K, typename V, typename KeyLess>
 class ConstIntervalIterator;
@@ -226,8 +234,6 @@ class IntervalTree {
   typedef IntervalIterator<K, V, KeyLess> iterator;
   typedef ConstIntervalIterator<K, V, KeyLess> const_iterator;
   typedef IntervalNode<K, V, KeyLess> TreeNode;
-
-  typedef KeyLess key_less;
 
   // Create an interval tree.  Duplicates are allowed.
   explicit IntervalTree(const KeyLess& less = KeyLess());
@@ -595,15 +601,6 @@ class IntervalIterator {
   //    and you can not call it.Prev() on a NULL iterator.)
   TreeNode* PrevDelete();
 
-  // Change the range of your iterator.
-  //   Note: This does not reset the iterator.  Specifically, node->Get()
-  //         stays the same before and after reset.
-  //   Note2: You may set the range so that your current node is out of range
-  void ResetRange(const K& begin, const K& end) {
-    begin_ = begin;
-    end_ = end;
-  }
-
   bool operator!=(const IntervalIterator& rhs) const {
     return tree_ != rhs.tree_ || node_ != rhs.node_;
   }
@@ -659,7 +656,6 @@ class ConstIntervalIterator {
     return *this;
   }
   const TreeNode* const Prev() { return it.Prev(); }
-  void ResetRange(const K& begin, const K& end) { it.ResetRange(begin, end); }
   bool operator!=(const ConstIntervalIterator& rhs) const {
     return it != rhs.it;
   }
@@ -671,4 +667,4 @@ class ConstIntervalIterator {
 // include method bodies
 #include "gloop/util/intervaltree/intervaltree-inl.h"  // IWYU pragma: export
 
-#endif  // THIRD_PARTY_GLOOP_UTIL_INTERVALTREE_INTERVALTREE_H__
+#endif  // THIRD_PARTY_GLOOP_UTIL_INTERVALTREE_INTERVALTREE_H_
