@@ -4,14 +4,17 @@ module(
 )
 
 bazel_dep(name = "abseil-cpp", version = "20260817.0")
-bazel_dep(name = "protobuf", version = "36.0.bcr.1")
+bazel_dep(name = "protobuf", version = "37.0")
 bazel_dep(name = "tcmalloc", version = "0.0.0-20260818-15db23d")
 bazel_dep(name = "platforms", version = "1.1.0")
-bazel_dep(name = "bazel_skylib", version = "1.9.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_license", version = "1.0.0")
-bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rules_cc", version = "0.2.25")
 bazel_dep(name = "rules_shell", version = "0.6.1")
-bazel_dep(name = "googletest", version = "1.17.0.bcr.2")
+bazel_dep(name = "rules_python", version = "2.3.0")
+bazel_dep(name = "rules_rust", version = "0.74.0")
+bazel_dep(name = "rules_crubit", version = "0.0.1")
+bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 bazel_dep(name = "zlib", version = "1.3.2")
 bazel_dep(name = "boringssl", version = "0.20260413.0")
 bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
@@ -23,6 +26,35 @@ bazel_dep(name = "grpc", version = "1.80.0")
 
 cc_configure = use_extension("@rules_cc//cc:extensions.bzl", "cc_configure_extension")
 use_repo(cc_configure, "local_config_cc")
+
+crubit_toolchains = use_extension("@rules_crubit//bazel:extensions.bzl", "crubit_toolchains")
+crubit_toolchains.configure(
+    dev_components = False,
+    llvm_dev_date = "20261008",
+    llvm_source_commit = "b02dbdd4ef51d24d882cdd14112229144c05f9a1",
+    rust_version = "nightly/2026-09-29",
+    use_crubit_llvm = True,
+    use_llvm_toolchain = False,
+)
+use_repo(
+    crubit_toolchains,
+    "rust_toolchains",
+)
+
+register_toolchains("@rust_toolchains//:all")
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.spec(
+    package = "googletest",
+    repositories = ["gloop_crates"],
+    version = "0.14.4",
+)
+crate.from_specs(
+    name = "gloop_crates",
+    cargo_lockfile = "//gloop:Cargo.lock",
+    lockfile = "//gloop:Cargo.Bazel.lock",
+)
+use_repo(crate, "gloop_crates")
 
 # Dev dependencies, not needed for users of Gloop.
 
@@ -54,6 +86,15 @@ git_override(
     module_name = "tcmalloc",
     commit = "3b5165b61695559103dea0bdc89b5eeb68f5ef81",
     remote = "https://github.com/google/tcmalloc",
+)
+
+# Remove git_override once rules_crubit is published to BCR.
+git_override(
+    module_name = "rules_crubit",
+    commit = "8a4d204a6470db8a1615b8c7be801153195a779e",
+    patch_strip = 1,
+    patches = ["//gloop:crubit.patch"],
+    remote = "https://github.com/google/crubit.git",
 )
 
 # Dev dependencies required for fuzz testing.

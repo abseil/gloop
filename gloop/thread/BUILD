@@ -250,6 +250,7 @@ cc_library(
             "watchdog.h",
         ],
     }),
+    aspect_hints = ["@rules_crubit//features:supported"],
     linkopts = select({
         "//conditions:default": ["-ldl"],
     }),

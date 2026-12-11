@@ -24,6 +24,11 @@ load(
     "@rules_cc//cc:cc_test.bzl",
     "cc_test",
 )
+load(
+    "@rules_crubit//bazel:rust_api_from_cpp.bzl",
+    "rust_api_from_cpp",
+)
+load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # Dependencies of //gloop/base that rely on POSIX support.
@@ -85,9 +90,13 @@ cc_test(
 cc_library(
     name = "atomic_sequence_num",
     hdrs = ["atomic_sequence_num.h"],
+    aspect_hints = [
+        ":atomic_sequence_num_rust.hint",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@rules_crubit//support:annotations",
     ],
 )
 
@@ -103,6 +112,36 @@ cc_test(
         "@abseil-cpp//absl/synchronization",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
+    ],
+)
+
+rust_api_from_cpp(
+    name = "atomic_sequence_num_rust",
+    cpp_target = ":atomic_sequence_num",
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    # For now, keep the visibility limited.
+    visibility = ["//visibility:private"],
+)
+
+rust_test(
+    name = "atomic_sequence_num_rust_test",
+    srcs = ["atomic_sequence_num_test.rs"],
+    edition = "2024",
+    tags = [
+        "nomsan",
+        "notsan",
+    ],
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":atomic_sequence_num_rust",
+        "@gloop_crates//:googletest",
+        "@rules_crubit//support:ctor",
     ],
 )
 
@@ -228,6 +267,8 @@ cc_library(
     name = "context",
     srcs = ["context.cc"],
     hdrs = ["context.h"],
+    aspect_hints = [
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":censushandle",
@@ -430,6 +471,7 @@ cc_library(
     name = "hostname",
     srcs = ["hostname.cc"],
     hdrs = ["hostname.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
@@ -1212,6 +1254,7 @@ cc_library(
     name = "sysinfo",
     srcs = ["sysinfo.cc"],
     hdrs = ["sysinfo.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = ["//visibility:public"],
     deps = [
         ":port",
@@ -1318,6 +1361,8 @@ cc_library(
     name = "timer",
     srcs = ["timer.cc"],
     hdrs = ["timer.h"],
+    aspect_hints = [
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":port",
@@ -1392,6 +1437,8 @@ cc_library(
     name = "tracecontext",
     srcs = ["tracecontext.cc"],
     hdrs = ["tracecontext.h"],
+    aspect_hints = [
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":censushandle",
@@ -1432,6 +1479,8 @@ cc_library(
     name = "walltime",
     srcs = ["walltime.cc"],
     hdrs = ["walltime.h"],
+    aspect_hints = [
+    ],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",

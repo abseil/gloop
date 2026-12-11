@@ -28,6 +28,8 @@ cc_library(
     name = "ipaddress",
     srcs = ["ipaddress.cc"],
     hdrs = ["ipaddress.h"],
+    aspect_hints = [
+    ],
     features = ["header_modules"],
     linkopts = select({
         "//conditions:default": [],

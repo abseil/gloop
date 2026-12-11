@@ -307,6 +307,8 @@ cc_library(
     name = "fingerprint2011",
     srcs = ["fingerprint2011.cc"],
     hdrs = ["fingerprint2011.h"],
+    aspect_hints = [
+    ],
     copts = ["-O3"],
     visibility = ["//visibility:public"],
     deps = [

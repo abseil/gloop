@@ -38,9 +38,11 @@
 #include <cstdint>
 #include <type_traits>
 
+#include "support/annotations.h"
+
 namespace base {
 
-class SequenceNumber {
+class CRUBIT_THREAD_SAFE SequenceNumber {
  public:
   constexpr SequenceNumber() : word_(0) {
     static_assert(std::is_trivially_destructible_v<SequenceNumber>,
@@ -71,6 +73,9 @@ class SequenceNumber {
   // Please do not add such a call.
 
  private:
+  // `mutable` so that mutation through a shared reference (in Rust) to this
+  // thread-safe object is well-defined even if the object is `const`.
+  // See the CRUBIT_THREAD_SAFE documentation for more details.
   mutable std::atomic<Value> word_;
 };
 

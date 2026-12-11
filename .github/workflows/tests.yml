@@ -95,6 +95,8 @@ jobs:
           repository-cache: |
             - MODULE.bazel
             - gloop/examples/MODULE.bazel
+            - gloop/Cargo.lock
+            - gloop/Cargo.Bazel.lock
             - .bazelversion
           google-credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazelrc: >
@@ -160,6 +162,8 @@ jobs:
           repository-cache: |
             - MODULE.bazel
             - gloop/examples/MODULE.bazel
+            - gloop/Cargo.lock
+            - gloop/Cargo.Bazel.lock
             - .bazelversion
           google-credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazelrc: common --config=remote${{ matrix.config.arch-suffix }}

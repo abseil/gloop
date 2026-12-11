@@ -31,11 +31,16 @@ license(
 
 licenses(["notice"])
 
-exports_files(["LICENSE"])
+exports_files([
+    "Cargo.Bazel.lock",
+    "Cargo.lock",
+    "LICENSE",
+])
 
 cc_library(
     name = "enforce_gloop_support",
     hdrs = ["enforce_gloop_support.h"],
+    aspect_hints = ["@rules_crubit//features:disabled"],
     visibility = [
         "@gloop//gloop:__subpackages__",
     ],
@@ -44,6 +49,7 @@ cc_library(
 string_flag(
     name = "sanitizer",
     build_setting_default = "none",
+    scope = "target",
 )
 
 config_setting(
@@ -69,11 +75,13 @@ config_setting(
 string_flag(
     name = "stdlib",
     build_setting_default = "libc++",
+    scope = "target",
 )
 
 config_setting(
     name = "libstdcxx_enabled",
     flag_values = {":stdlib": "libstdc++"},
+    visibility = ["//gloop:__subpackages__"],
 )
 
 # The default malloc to use for tests.
