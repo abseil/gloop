@@ -25,14 +25,15 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_OS_CORE_CPU_SET_H_
 #define THIRD_PARTY_GLOOP_UTIL_OS_CORE_CPU_SET_H_
 
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE 1  // Required as per the man page for CPU_SET.
+#endif
 #include <sched.h>
 
 #include <cstdint>
-#include <ostream>
+#include <iosfwd>
 #include <string>
 
-#include "absl/log/check.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/repeated_field.h"
 
@@ -97,27 +98,15 @@ inline void CpuSetClearSubset(const cpu_set_t* in, const cpu_set_t* to_clear,
 
 // Clear a specified bit in a cpu_set_t. This is a type-safe wrapper around
 // CPU_CLR.
-inline void CpuSetRemove(int cpu_id, cpu_set_t* cpu_set) {
-  CHECK_GE(cpu_id, 0) << "cpu_id is negative";
-  CHECK_LT(cpu_id, CPU_SETSIZE) << "cpu_id is too large";
-  CPU_CLR(cpu_id, cpu_set);
-}
+void CpuSetRemove(int cpu_id, cpu_set_t* cpu_set);
 
 // Set a specified bit in a cpu_set_t. This is a type-safe wrapper around
 // CPU_SET.
-inline void CpuSetInsert(int cpu_id, cpu_set_t* cpu_set) {
-  CHECK_GE(cpu_id, 0) << "cpu_id is negative";
-  CHECK_LT(cpu_id, CPU_SETSIZE) << "cpu_id is too large";
-  CPU_SET(cpu_id, cpu_set);
-}
+void CpuSetInsert(int cpu_id, cpu_set_t* cpu_set);
 
 // Test if a specified bit in a cpu_set_t is set. This is a type-safe wrapper
 // around CPU_ISSET.
-inline bool CpuSetContains(int cpu_id, const cpu_set_t* cpu_set) {
-  CHECK_GE(cpu_id, 0) << "cpu_id is negative";
-  CHECK_LT(cpu_id, CPU_SETSIZE) << "cpu_id is too large";
-  return CPU_ISSET(cpu_id, cpu_set) ? true : false;
-}
+bool CpuSetContains(int cpu_id, const cpu_set_t* cpu_set);
 
 // C++ friendly idiom (allows passing a function with a cpu_set_t return value).
 inline bool CpuSetContains(int cpu_id, const cpu_set_t& cpu_set) {
