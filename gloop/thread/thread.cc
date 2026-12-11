@@ -206,12 +206,23 @@ void InitGetTLSSize() {
   }
 }
 
+ABSL_ATTRIBUTE_NO_SANITIZE_CFI void CallDlGetTlsStaticInfo(GetTLSType fn,
+                                                           size_t* tls_size,
+                                                           size_t* tls_align) {
+  (*fn)(tls_size, tls_align);
+}
+
 size_t GetTLSSize() {
   size_t tls_size = 0;
   size_t tls_align;
 
-  if (p_dl_get_tls_static_info) {
-    (*p_dl_get_tls_static_info)(&tls_size, &tls_align);
+  if (p_dl_get_tls_static_info == nullptr) {
+    return 0;
+  }
+  if (&_dl_get_tls_static_info != nullptr) {
+    _dl_get_tls_static_info(&tls_size, &tls_align);
+  } else {
+    CallDlGetTlsStaticInfo(p_dl_get_tls_static_info, &tls_size, &tls_align);
   }
   return tls_size;
 }
