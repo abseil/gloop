@@ -22,10 +22,9 @@
 #define THIRD_PARTY_GLOOP_BASE_TIME_TIME_UNIX_NANOS_H_
 
 #include <cstdint>
+#include <iosfwd>
 #include <limits>
-#include <ostream>
 
-#include "absl/log/check.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 
@@ -97,12 +96,6 @@ inline TimeUnixNanos TimeUnixNanos::Now() {
   return TimeUnixNanos(absl::GetCurrentTimeNanos());
 }
 
-inline TimeUnixNanos TimeUnixNanos::FromTime(absl::Time time) {
-  DCHECK_GE(time, absl::FromUnixNanos(std::numeric_limits<int64_t>::min()));
-  DCHECK_LE(time, absl::FromUnixNanos(std::numeric_limits<int64_t>::max()));
-  return TimeUnixNanos(absl::ToUnixNanos(time));
-}
-
 inline constexpr TimeUnixNanos TimeUnixNanos::FromUnixNanos(
     int64_t timestamp_ns) {
   return TimeUnixNanos(timestamp_ns);
@@ -142,10 +135,7 @@ inline bool operator>=(TimeUnixNanos lhs, TimeUnixNanos rhs) {
   return !operator<(lhs, rhs);
 }
 
-inline std::ostream& operator<<(std::ostream& os, TimeUnixNanos time) {
-  os << time.AsTime();
-  return os;
-}
+std::ostream& operator<<(std::ostream& os, TimeUnixNanos time);
 
 template <typename Sink>
 void AbslStringify(Sink& sink, TimeUnixNanos time) {
