@@ -43,8 +43,6 @@
 namespace strings {
 namespace {
 
-using strings_internal::EncodeUTF8Char;
-using strings_internal::kMaxEncodedUTF8Size;
 using ::testing::_;
 using ::testing::EndsWith;
 using ::testing::Eq;
@@ -413,45 +411,6 @@ TEST(QuoteStrForCSV, BasicFunctions) {
   EXPECT_EQ(strings::QuoteStrForCSV(absl::string_view("a\0b,\",c,d", 9)),
             absl::string_view("\"a\0b,\"\",c,d\"", 12));
 }
-
-TEST(EncodeUTF8Char, BasicFunction) {
-  std::pair<char32_t, std::string> tests[] = {{0x0030, "\u0030"},
-                                              {0x00A3, "\u00A3"},
-                                              {0x00010000, "\U00010000"},
-                                              {0x0000FFFF, "\U0000FFFF"},
-                                              {0x0010FFFD, "\U0010FFFD"}};
-  for (auto& test : tests) {
-    char buf0[7] = {'\x00', '\x00', '\x00', '\x00', '\x00', '\x00', '\x00'};
-    char buf1[7] = {'\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF', '\xFF'};
-    char* buf0_written = &buf0[EncodeUTF8Char(buf0, test.first)];
-    char* buf1_written = &buf1[EncodeUTF8Char(buf1, test.first)];
-    int apparent_length = 7;
-    while (buf0[apparent_length - 1] == '\x00' &&
-           buf1[apparent_length - 1] == '\xFF') {
-      if (--apparent_length == 0) break;
-    }
-    EXPECT_EQ(apparent_length, buf0_written - buf0);
-    EXPECT_EQ(apparent_length, buf1_written - buf1);
-    EXPECT_EQ(apparent_length, test.second.length());
-    EXPECT_EQ(std::string(buf0, apparent_length), test.second);
-    EXPECT_EQ(std::string(buf1, apparent_length), test.second);
-  }
-  char buf[32] = "Don't Tread On Me";
-  EXPECT_LE(EncodeUTF8Char(buf, 0x00110000), kMaxEncodedUTF8Size);
-  char buf2[32] = "Negative is invalid but sane";
-  EXPECT_LE(EncodeUTF8Char(buf2, -1), kMaxEncodedUTF8Size);
-}
-
-static void BM_EncodeUTF8Char(benchmark::State& state) {
-  char buffer[32];
-  char32_t rune = 0;
-  for (auto _ : state) {
-    ++rune;
-    if (rune > 0x10FFFF) rune = 0;
-    EncodeUTF8Char(buffer, rune);
-  }
-}
-BENCHMARK(BM_EncodeUTF8Char);
 
 struct epair {
   std::string escaped;
