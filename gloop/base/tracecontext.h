@@ -129,6 +129,30 @@
 #define BASE_HAVE_TRACECONTEXT 0
 #endif
 
+namespace base {
+
+// Plain copyable carrier of span identity, trace mask, and initiator ID used to
+// initialize a child `Tracer` from a `TraceContext` or another `Tracer`.
+//
+// Keep these fields in the same order as `Tracer`'s identity fields so copies
+// between the two types avoid store-forwarding stalls (`trace_mask` sits
+// opposite `Tracer`'s vptr); the `BM_*ConstructRequest*` benchmarks catch
+// drift.
+struct TracerIds {
+  static constexpr uint64_t kNotSampled = 0;
+  static constexpr uint64_t kInitiatorNotSetByParent = 1;
+
+  static constexpr bool IsTracedOrSpeculativelyTraced(uint32_t mask);
+
+  uint32_t trace_mask = 0;
+  uint64_t span_id = 0;
+  uint64_t parent_span_id = 0;
+  uint64_t trace_id = 0;
+  uint64_t initiator_id = kNotSampled;
+};
+
+}  // namespace base
+
 #if !BASE_HAVE_TRACECONTEXT
 
 // Provide a dummy implementation of TraceContext and
@@ -189,6 +213,15 @@ class TraceContext {
   uint64_t global_id() const { return 0; }
   uint32_t mask() const { return 0; }
   uint64_t initiator_id() const { return 0; }
+  base::TracerIds GetTracerIdsForChildTracer() const {
+    return {
+        .trace_mask = 0,
+        .span_id = rpc_id(),
+        .parent_span_id = 0,
+        .trace_id = 0,
+        .initiator_id = base::TracerIds::kNotSampled,
+    };
+  }
   double inverse_sampling_probability() const { return 0; }
   void set_census_handle(const CensusHandle& h) {}
   void set_census_handle(CensusHandle&& h) {}
@@ -198,9 +231,9 @@ class TraceContext {
   void set_origin(base::ContextOrigin&&) {}
   CensusHandle census_handle() const { return CensusHandle(); }
 
-  static const uint32_t kTraceMaskRPCTracingOn = 0x1;
+  static constexpr uint32_t kTraceMaskRPCTracingOn = 0x1;
   static constexpr uint32_t kTraceMaskLayerLocalSamplingOn = 0x4;
-  static const uint32_t kTraceMaskSkeletalTracingOn = 0x10;
+  static constexpr uint32_t kTraceMaskSkeletalTracingOn = 0x10;
   static constexpr uint32_t kTraceMaskTransientTracingOn = 0x800;
   static constexpr uint32_t kTraceMaskSherlogTracingOn = 0x4000;
   static constexpr uint32_t kTraceMaskSpeculativeCollectingOn = 0x8000;
@@ -575,6 +608,30 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // along with the trace whenever it is present.
   std::optional<double> inverse_sampling_probability() const;
 
+  // Returns the span attributes and initiator ID needed to initialize a
+  // `base::Tracer` from this context. When RPC-or-speculatively traced, the
+  // initiator ID is the attached tracer's initiator ID, or 1
+  // (`kInitiatorNotSetByParent`) when no tracer is attached; otherwise it is 0
+  // (`kNotSampled`). Note: with a tracer attached, `CanRecordAnnotations()`
+  // matches that traced check because `kTraceMaskUserVisibleTracing` contains
+  // both bits.
+  base::TracerIds GetTracerIdsForChildTracer() const {
+    if (const base::Tracer* tracer = get_raw_tracer(); tracer != nullptr) {
+      return TracerIdsFromTracer(*tracer);
+    }
+    const auto trace_mask = static_cast<uint32_t>(mask_);
+    return {
+        .trace_mask = trace_mask,
+        .span_id = rpc_id_,
+        .parent_span_id = parent_rpc_id_,
+        .trace_id = global_id_,
+        .initiator_id =
+            base::TracerIds::IsTracedOrSpeculativelyTraced(trace_mask)
+                ? base::TracerIds::kInitiatorNotSetByParent
+                : base::TracerIds::kNotSampled,
+    };
+  }
+
   // Returns true if tracing is on, i.e. the annotations are recorded and sent
   // to Dapper.
   //
@@ -591,8 +648,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // For other uses, try <link> for advice.
   // TODO: Find a more intuitive name and update the comments.
   bool is_traced_or_speculatively_traced() const {
-    return mask() &
-           (kTraceMaskRPCTracingOn | kTraceMaskSpeculativeCollectingOn);
+    return base::TracerIds::IsTracedOrSpeculativelyTraced(mask());
   }
 
   // Returns true if the trace context is selected by layer-local sampling.
@@ -870,6 +926,10 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
 
   // The mask of our associated tracer. Caller must ensure tracer is not null.
   uint32_t TracerMask() const;
+
+  // Returns `tracer.GetTracerIdsForChildTracer()` out-of-line; `base::Tracer`
+  // is only forward-declared in this header.
+  static base::TracerIds TracerIdsFromTracer(const base::Tracer& tracer);
 
   // Replaces the current tracer with a new one. This is functionally
   // equivalent to AdoptTracer() but more suitable for internal use
@@ -1253,5 +1313,14 @@ class [[deprecated(
 };
 
 #endif  // BASE_HAVE_TRACECONTEXT
+
+namespace base {
+
+inline constexpr bool TracerIds::IsTracedOrSpeculativelyTraced(uint32_t mask) {
+  return (mask & (TraceContext::kTraceMaskRPCTracingOn |
+                  TraceContext::kTraceMaskSpeculativeCollectingOn)) != 0;
+}
+
+}  // namespace base
 
 #endif  // THIRD_PARTY_GLOOP_BASE_TRACECONTEXT_H_

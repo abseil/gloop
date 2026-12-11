@@ -769,8 +769,7 @@ class Tracer {
   // Returns true iff this Tracer was created in a traced context.
   // TODO: Find a more intuitive name and update the comments.
   bool is_traced_or_speculatively_traced() const {
-    return trace_mask() & (TraceContext::kTraceMaskRPCTracingOn |
-                           TraceContext::kTraceMaskSpeculativeCollectingOn);
+    return TracerIds::IsTracedOrSpeculativelyTraced(trace_mask());
   }
 
   // Returns true if the traced context was selected by layer-local sampling.
@@ -824,6 +823,23 @@ class Tracer {
 
   bool is_speculative_root() const {
     return (initiator_id() & kSpeculativeRoot) != 0;
+  }
+
+  // Returns the span attributes and initiator ID needed to initialize a child
+  // `Tracer`, omitting `initiator_id_` when neither RPC nor speculative
+  // tracing is active.
+  TracerIds GetTracerIdsForChildTracer() const {
+    const uint32_t mask = trace_mask();
+    const uint64_t initiator = TracerIds::IsTracedOrSpeculativelyTraced(mask)
+                                   ? initiator_id()
+                                   : kNotSampled;
+    return {
+        .trace_mask = mask,
+        .span_id = span_id_,
+        .parent_span_id = parent_span_id_,
+        .trace_id = trace_id_,
+        .initiator_id = initiator,
+    };
   }
 
   // This does nothing today, but used to be useful for debugging in special
@@ -1017,10 +1033,11 @@ class Tracer {
   //
   // The value returned by initiator_id() when the context is not sampled (i.e.
   // is_traced() returns false).
-  static constexpr uint64_t kNotSampled{0};
+  static constexpr uint64_t kNotSampled{TracerIds::kNotSampled};
   // The value returned by initiator_id() when the context is sampled, but
   // initiator ID could not be obtained from the parent.
-  static constexpr uint64_t kInitiatorNotSetByParent{1};
+  static constexpr uint64_t kInitiatorNotSetByParent{
+      TracerIds::kInitiatorNotSetByParent};
 
   friend class TraceChannel;
 
@@ -1378,7 +1395,10 @@ class Tracer {
   // to be deallocated.
   ABSL_ATTRIBUTE_COLD std::unique_ptr<Tracer> UnrefSlow();
 
-  // Attributes of this trace span.
+  // Attributes of this trace span. Keep the order of these identity fields
+  // matching `TracerIds` (with `vptr` opposite `TracerIds::trace_mask`) to
+  // avoid store-forwarding stalls; the `BM_*ConstructRequest*` benchmarks
+  // catch drift.
   uint64_t span_id_ = 0;
   uint64_t parent_span_id_ = 0;
   uint64_t trace_id_ = 0;
