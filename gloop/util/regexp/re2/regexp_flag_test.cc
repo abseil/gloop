@@ -24,8 +24,8 @@
 #include <string>
 
 #include "absl/flags/flag.h"
+#include "absl/flags/reflection.h"
 #include "absl/strings/string_view.h"
-#include "gloop/base/commandlineflags.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "re2/re2.h"
@@ -52,6 +52,20 @@ testing::Matcher<re2::RegexpFlag> HasPattern(absl::string_view pattern) {
                   Property(&RE2::pattern, pattern));
 }
 
+bool SetFlagValue(absl::string_view name, absl::string_view value) {
+  absl::CommandLineFlag* flag = absl::FindCommandLineFlag(name);
+  if (flag == nullptr) return false;
+  std::string error;
+  return flag->ParseFrom(value, &error);
+}
+
+bool GetFlagValue(absl::string_view name, std::string* value) {
+  absl::CommandLineFlag* flag = absl::FindCommandLineFlag(name);
+  if (flag == nullptr) return false;
+  *value = flag->CurrentValue();
+  return true;
+}
+
 TEST(RegexpFlagTest, OperatorsAndGet) {
   auto empty_flag = absl::GetFlag(FLAGS_empty_flag);
   EXPECT_EQ("", (*empty_flag).pattern());
@@ -73,24 +87,24 @@ TEST(RegexpFlagTest, OperatorsAndGet) {
 }
 
 TEST(RegexpFlagTest, OrDie_InvalidRegexp) {
-  EXPECT_DEATH(re2::RegexpFlag::OrDie("(a+"), "Check failed: AbslParseFlag\\(");
+  EXPECT_DEATH(re2::RegexpFlag::OrDie("(a+"), "Check failed: ParseRegexp\\(");
 }
 
 TEST(RegexpFlagTest, ParseFlag_ValidRegexp) {
-  EXPECT_NE("", SetCommandLineOption("nonempty_flag", "b+"));
+  EXPECT_TRUE(SetFlagValue("nonempty_flag", "b+"));
   EXPECT_THAT(absl::GetFlag(FLAGS_nonempty_flag), HasPattern("b+"));
 }
 
 TEST(RegexpFlagTest, ParseFlag_InvalidRegexp) {
-  EXPECT_EQ("", SetCommandLineOption("nonempty_flag", "(b+"));
+  EXPECT_FALSE(SetFlagValue("nonempty_flag", "(b+"));
   EXPECT_THAT(absl::GetFlag(FLAGS_nonempty_flag), HasPattern("a+"));
 }
 
 TEST(RegexpFlagTest, UnparseFlag) {
   std::string pattern;
-  EXPECT_TRUE(GetCommandLineOption("nonempty_flag", &pattern));
+  EXPECT_TRUE(GetFlagValue("nonempty_flag", &pattern));
   EXPECT_EQ("a+", pattern);
-  EXPECT_TRUE(GetCommandLineOption("uninitialized_flag", &pattern));
+  EXPECT_TRUE(GetFlagValue("uninitialized_flag", &pattern));
   EXPECT_EQ("", pattern);
 }
 
@@ -106,38 +120,38 @@ TEST(RegexpListFlagTest, OrDie_Comma) {
 
 TEST(RegexpListFlagTest, OrDie_InvalidRegexp) {
   EXPECT_DEATH(re2::RegexpListFlag::OrDie({"(a+"}),
-               "Check failed: AbslParseFlag\\(");
+               "Check failed: ParseRegexp\\(");
 }
 
 TEST(RegexpListFlagTest, ParseFlag_Empty) {
-  EXPECT_NE("", SetCommandLineOption("list_flag", "a+,b+"));
+  EXPECT_TRUE(SetFlagValue("list_flag", "a+,b+"));
   EXPECT_THAT(absl::GetFlag(FLAGS_list_flag),
               ElementsAre(HasPattern("a+"), HasPattern("b+")));
 }
 
 TEST(RegexpListFlagTest, ParseFlag_Comma) {
-  EXPECT_NE("", SetCommandLineOption("list_flag", "a+,b+"));
+  EXPECT_TRUE(SetFlagValue("list_flag", "a+,b+"));
   EXPECT_THAT(absl::GetFlag(FLAGS_list_flag),
               ElementsAre(HasPattern("a+"), HasPattern("b+")));
 }
 
 TEST(RegexpListFlagTest, ParseFlag_EscapedComma) {
-  EXPECT_NE("", SetCommandLineOption("list_flag", "a+\\x2cb+"));
+  EXPECT_TRUE(SetFlagValue("list_flag", "a+\\x2cb+"));
   EXPECT_THAT(absl::GetFlag(FLAGS_list_flag),
               ElementsAre(HasPattern("a+\\x2cb+")));
 }
 
 TEST(RegexpListFlagTest, ParseFlag_InvalidRegexp) {
-  EXPECT_EQ("", SetCommandLineOption("list_flag", "a+,(b+,c+"));
+  EXPECT_FALSE(SetFlagValue("list_flag", "a+,(b+,c+"));
   EXPECT_THAT(absl::GetFlag(FLAGS_list_flag),
               ElementsAre(HasPattern("a+"), HasPattern("b+")));
 }
 
 TEST(RegexpListFlagTest, UnparseFlag) {
   std::string pattern_list;
-  EXPECT_TRUE(GetCommandLineOption("empty_list_flag", &pattern_list));
+  EXPECT_TRUE(GetFlagValue("empty_list_flag", &pattern_list));
   EXPECT_EQ(pattern_list, "");
-  EXPECT_TRUE(GetCommandLineOption("list_flag", &pattern_list));
+  EXPECT_TRUE(GetFlagValue("list_flag", &pattern_list));
   EXPECT_EQ(pattern_list, "a+,b+");
 }
 

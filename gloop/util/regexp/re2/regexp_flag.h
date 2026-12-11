@@ -21,16 +21,14 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_REGEXP_RE2_REGEXP_FLAG_H_
 #define THIRD_PARTY_GLOOP_UTIL_REGEXP_RE2_REGEXP_FLAG_H_
 
+#include <stddef.h>
+
 #include <initializer_list>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "absl/log/check.h"
-#include "absl/strings/match.h"
-#include "absl/strings/str_join.h"
-#include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "re2/re2.h"
 
@@ -128,30 +126,49 @@
 // so the guidance offered for the former applies to all uses of the latter.
 namespace re2 {
 
+namespace regexp_flag_internal {
+
+bool ParseRegexp(absl::string_view pattern, const RE2::Options& options,
+                 std::shared_ptr<const RE2>* out, std::string* error);
+
+std::shared_ptr<const RE2> ParseRegexpOrDie(absl::string_view pattern,
+                                            const RE2::Options& options);
+
+void CheckNoComma(absl::string_view pattern);
+
+bool ParseRegexpList(absl::string_view text, const RE2::Options& options,
+                     std::vector<std::shared_ptr<const RE2>>* out,
+                     std::string* error);
+
+}  // namespace regexp_flag_internal
+
+template <typename Options>
+class RegexpListFlagWithOptions;
+
 template <typename Options>
 class RegexpFlagWithOptions {
  public:
+  RegexpFlagWithOptions() = default;
+
   const RE2& operator*() const { return *get(); }
   const RE2* operator->() const { return get(); }
   const RE2* get() const { return re_.get(); }
 
   static RegexpFlagWithOptions OrDie(absl::string_view pattern) {
-    RegexpFlagWithOptions flag;
-    std::string error;
-    CHECK(AbslParseFlag(pattern, &flag, &error)) << error;
-    return flag;
+    return RegexpFlagWithOptions(
+        regexp_flag_internal::ParseRegexpOrDie(pattern, Options()()));
   }
 
  private:
+  friend class RegexpListFlagWithOptions<Options>;
+
+  explicit RegexpFlagWithOptions(std::shared_ptr<const RE2> re)
+      : re_(std::move(re)) {}
+
   friend bool AbslParseFlag(absl::string_view pattern,
                             RegexpFlagWithOptions* flag, std::string* error) {
-    auto re = std::make_shared<const RE2>(pattern, Options()());
-    if (!re->ok()) {
-      *error = re->error();
-      return false;
-    }
-    flag->re_ = std::move(re);
-    return true;
+    return regexp_flag_internal::ParseRegexp(pattern, Options()(), &flag->re_,
+                                             error);
   }
 
   friend std::string AbslUnparseFlag(const RegexpFlagWithOptions& flag) {
@@ -174,14 +191,8 @@ class RegexpListFlagWithOptions {
       std::initializer_list<absl::string_view> patterns) {
     RegexpListFlagWithOptions flag;
     flag.regexps_.reserve(patterns.size());
-    for (auto pattern : patterns) {
-      // Ensure the invariant that the patterns do not contain commas. Another
-      // option would be to escape them ourselves (but then the Parse/Unparse
-      // roundtrip would no longer be a syntactic no-op).
-      CHECK(!absl::StrContains(pattern, ','))
-          << "RegexpListFlag does not support commas in the patterns, escape "
-             "the commas using \x2c: "
-          << pattern;
+    for (absl::string_view pattern : patterns) {
+      regexp_flag_internal::CheckNoComma(pattern);
       flag.regexps_.push_back(value_type::OrDie(pattern));
     }
     return flag;
@@ -194,25 +205,27 @@ class RegexpListFlagWithOptions {
   friend bool AbslParseFlag(absl::string_view text,
                             RegexpListFlagWithOptions* flag,
                             std::string* error) {
+    std::vector<std::shared_ptr<const RE2>> parsed;
+    if (!regexp_flag_internal::ParseRegexpList(text, Options()(), &parsed,
+                                               error)) {
+      return false;
+    }
     std::vector<value_type> regexps;
-    // Note: an empty string corresponds to an empty list of regexps, not a list
-    // of a single empty regexp.
-    if (!text.empty()) {
-      for (const auto part : absl::StrSplit(text, ',', absl::AllowEmpty())) {
-        if (!AbslParseFlag(part, &regexps.emplace_back(), error)) {
-          return false;
-        }
-      }
+    regexps.reserve(parsed.size());
+    for (std::shared_ptr<const RE2>& re : parsed) {
+      regexps.push_back(value_type(std::move(re)));
     }
     flag->regexps_ = std::move(regexps);
     return true;
   }
 
   friend std::string AbslUnparseFlag(const RegexpListFlagWithOptions& flag) {
-    return absl::StrJoin(flag.regexps_, ",",
-                         [](std::string* out, const auto& re) {
-                           absl::StrAppend(out, re->pattern());
-                         });
+    std::string out;
+    for (size_t i = 0; i < flag.regexps_.size(); ++i) {
+      if (i > 0) out.push_back(',');
+      out.append(flag.regexps_[i]->pattern());
+    }
+    return out;
   }
 
  private:
