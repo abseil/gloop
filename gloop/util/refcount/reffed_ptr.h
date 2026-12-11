@@ -114,7 +114,6 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_REFCOUNT_REFFED_PTR_H_
 #define THIRD_PARTY_GLOOP_UTIL_REFCOUNT_REFFED_PTR_H_
 
-#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <type_traits>
@@ -122,7 +121,6 @@
 
 #include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
-#include "absl/meta/type_traits.h"
 
 namespace refcount {
 
