@@ -21,9 +21,11 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = [
         "//gloop/util/random:__subpackages__",
     ],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -56,6 +58,34 @@ cc_test(
 )
 
 cc_library(
+    name = "small_prime_distribution",
+    srcs = ["small_prime_distribution.cc"],
+    hdrs = ["small_prime_distribution.h"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/random:distributions",
+        "@abseil-cpp//absl/random/internal:iostream_state_saver",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/numeric:int128",
+    ],
+)
+
+cc_test(
+    name = "small_prime_distribution_test",
+    srcs = ["small_prime_distribution_test.cc"],
+    deps = [
+        ":small_prime_distribution",
+        "//gloop:gloop_test_main",
+        "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/random",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "yule_simon_distribution",
     hdrs = ["yule_simon_distribution.h"],
     deps = [
@@ -78,31 +108,6 @@ cc_test(
         "@abseil-cpp//absl/random/internal:pcg_engine",
         "@abseil-cpp//absl/random/internal:sequence_urbg",
         "@abseil-cpp//absl/strings",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
-    name = "small_prime_distribution",
-    hdrs = ["small_prime_distribution.h"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/numeric:int128",
-        "@abseil-cpp//absl/random:distributions",
-        "@abseil-cpp//absl/random/internal:iostream_state_saver",
-    ],
-)
-
-cc_test(
-    name = "small_prime_distribution_test",
-    srcs = ["small_prime_distribution_test.cc"],
-    deps = [
-        ":small_prime_distribution",
-        "//gloop:gloop_test_main",
-        "@abseil-cpp//absl/algorithm:container",
-        "@abseil-cpp//absl/random",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],
