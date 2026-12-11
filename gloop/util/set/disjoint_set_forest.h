@@ -117,7 +117,6 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_SET_DISJOINT_SET_FOREST_H_
 #define THIRD_PARTY_GLOOP_UTIL_SET_DISJOINT_SET_FOREST_H_
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
