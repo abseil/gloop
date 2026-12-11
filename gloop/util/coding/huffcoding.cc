@@ -88,7 +88,7 @@ HuffmanCode* HuffmanCode::CreateFromFreqCountPairs(const int* pairs, int N,
   // Handling of less than two symbols is currently not supported. The
   // implementation will work in optimized builds, but the resulting Huffman
   // code will not be optimal.
-  DCHECK(N > 1);
+  DCHECK_GT(N, 1);
   absl::FixedArray<int, 0> counts(num_symbols);
   memset(counts.data(), 0, sizeof(counts[0]) * num_symbols);
   for (int i = 0; i < N; i++) {
