@@ -65,6 +65,7 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "gloop/base/port.h"  // IWYU pragma: keep
+#include "support/annotations.h"
 
 // ----------------------------------------------------------------------
 // CycleTimerRoot
@@ -248,7 +249,7 @@ inline absl::Duration CycleTimerInstance::CyclesToDuration(
 //    switch during your measurement period the time will be wildly off.
 //    Thread-compatible.
 // ----------------------------------------------------------------------
-class CycleTimer : public CycleTimerInstance {
+class CRUBIT_OVERRIDE_DEBUG(false) CycleTimer : public CycleTimerInstance {
  public:
   inline CycleTimer();
 
@@ -334,7 +335,8 @@ inline int64_t CycleTimer::GetCyclesThisRun() const {
 //    if it does what you need.
 //    Thread-compatible.
 // ----------------------------------------------------------------------
-class SimpleCycleTimer : public CycleTimerInstance {
+class CRUBIT_OVERRIDE_DEBUG(false) SimpleCycleTimer
+    : public CycleTimerInstance {
  public:
   // The timer does not start automatically when constructed.
   inline SimpleCycleTimer() : time_(0) {}
@@ -500,7 +502,7 @@ class ScopedWallTime {
 //    processor machine. Please refer to http://b/issue?id=777807
 //    Thread-compatible.
 // ----------------------------------------------------------------------
-class WallTimer {
+class CRUBIT_OVERRIDE_DEBUG(false) WallTimer {
  public:
   inline WallTimer();
 

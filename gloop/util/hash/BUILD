@@ -17,6 +17,11 @@
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load(
+    "@rules_crubit//bazel:rust_api_from_cpp.bzl",
+    "rust_api_from_cpp",
+)
+load("@rules_rust//rust:defs.bzl", "rust_test")
 
 # This package is part of Components, and generally cannot be modified in the
 # same changelist as other packages. See <link> for details.
@@ -307,6 +312,9 @@ cc_library(
     name = "fingerprint2011",
     srcs = ["fingerprint2011.cc"],
     hdrs = ["fingerprint2011.h"],
+    aspect_hints = [
+        ":fingerprint2011_rust.hint",
+    ],
     copts = ["-O3"],
     visibility = ["//visibility:public"],
     deps = [
@@ -318,6 +326,37 @@ cc_library(
         "@abseil-cpp//absl/base:prefetch",
         "@abseil-cpp//absl/strings:cord",
         "@abseil-cpp//absl/strings:string_view",
+        "@rules_crubit//support:annotations",
+    ],
+)
+
+rust_api_from_cpp(
+    name = "fingerprint2011_rust",
+    srcs = ["fingerprint2011.rs"],
+    cpp_target = ":fingerprint2011",
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+)
+
+rust_test(
+    name = "fingerprint2011_rust_test",
+    size = "small",
+    srcs = ["fingerprint2011_rust_test.rs"],
+    edition = "2024",
+    tags = [
+        "nomsan",
+        "notsan",
+    ],
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":fingerprint2011_rust",
+        "@gloop_crates//:googletest",
     ],
 )
 

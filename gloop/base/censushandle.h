@@ -28,6 +28,7 @@
 #include <memory>
 
 #include "absl/base/attributes.h"
+#include "support/annotations.h"
 
 class CensusHandle;
 
@@ -47,7 +48,8 @@ class WithLifetimeBoundContext;
 // as part of the NewCallback mechanism. It is only interpreted by Census
 // library. See stats/census/public/census-interface.h for details.
 // CensusHandle is thread-compatible.
-class ABSL_ATTRIBUTE_TRIVIAL_ABI CensusHandle {
+class CRUBIT_UNSAFE_IMPL("Send", "Sync") ABSL_ATTRIBUTE_TRIVIAL_ABI
+    CensusHandle {
   // This class carefully synchronizes with the SIGPROF signal handler. Any
   // operation which mutates a `CensusHandle` by reference or pointer might be
   // modifying the thread-local CensusHandle. Any subsequent `Unref()` can race

@@ -12,13 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Removing the following header is prohibited as it can introduce undefined
-// behavior.
-// clang-format off
-#include "gloop/enforce_gloop_support.h"
-// clang-format on
+//! Additional Rust source for the Crubit bindings for base/tracecontext.h.
 
-#ifndef THIRD_PARTY_GLOOP_BASE_CONTEXT_TEST_FFI_H_
-#define THIRD_PARTY_GLOOP_BASE_CONTEXT_TEST_FFI_H_
+use crate::TraceContext;
 
-#endif  // THIRD_PARTY_GLOOP_BASE_CONTEXT_TEST_FFI_H_
+impl TraceContext {
+    /// Returns true if tracing annotations can be recorded on this trace context. This is not the
+    /// same as `is_traced`; see `CanRecordAnnotations` in tracecontext.h.
+    pub fn can_record_annotations(&self) -> bool {
+        self.CanRecordAnnotations()
+    }
+}
