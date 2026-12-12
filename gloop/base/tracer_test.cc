@@ -50,6 +50,7 @@
 #include "gloop/base/context_access.h"
 #include "gloop/base/mock_tracer.h"
 #include "gloop/base/tracecontext.h"
+#include "gloop/base/tracer_identity.h"
 #include "gloop/base/tracing_types.h"
 #include "gloop/base/walltime.h"
 #include "gloop/perftools/tracing/test_only_access.h"
@@ -80,6 +81,7 @@ using ::perftools::tracing::channels::ChannelID;
 using ::testing::_;
 using ::testing::AllOf;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::Ge;
 using ::testing::Gt;
 using ::testing::IsNull;
@@ -102,6 +104,20 @@ const ChannelID TEST_CHANNEL_1 = 1;
 // hard-code these values.
 const ChannelID TEST_CHANNEL_TEXT = 0;
 const ChannelID TEST_CHANNEL_VERBOSE = 10;
+
+// Matches a `base::TracerIdentity` with the given ids and mask, ignoring
+// `initiator_id`.
+::testing::Matcher<base::TracerIdentity> IdsAndMaskAre(uint64_t span_id,
+                                                       uint64_t parent_span_id,
+                                                       uint64_t trace_id,
+                                                       uint32_t trace_mask) {
+  return AllOf(
+      Field("trace_mask", &base::TracerIdentity::trace_mask, Eq(trace_mask)),
+      Field("span_id", &base::TracerIdentity::span_id, Eq(span_id)),
+      Field("parent_span_id", &base::TracerIdentity::parent_span_id,
+            Eq(parent_span_id)),
+      Field("trace_id", &base::TracerIdentity::trace_id, Eq(trace_id)));
+}
 
 // A mock Tracer that verifies printed annotations and provides
 // deletion notification. If TestTracer is stack-allocated, calling
@@ -352,6 +368,42 @@ TEST(Tracer, SetStartTimeNow) {
   EXPECT_TRUE(tracer.has_start_time());
   EXPECT_GE(tracer.get_start_time(), before);
   EXPECT_LE(tracer.get_start_time(), after);
+}
+
+TEST(Tracer, GetTracerIdentityCopiesIdsAndMask) {
+  constexpr uint32_t kMask = TraceContext::kTraceMaskRPCTracingOn |
+                             TraceContext::kTraceMaskLayerLocalSamplingOn;
+  TestTracer tracer;
+  tracer.set_tracer_attributes(/*span_id=*/11, /*parent_span_id=*/22,
+                               /*trace_id=*/33, kMask);
+  EXPECT_THAT(tracer.GetTracerIdentity(),
+              IdsAndMaskAre(/*span_id=*/11, /*parent_span_id=*/22,
+                            /*trace_id=*/33, kMask));
+}
+
+TEST(Tracer, GetTracerIdentityNotTracedReturnsNotSampled) {
+  TestTracer tracer;
+  tracer.UpdateMask(TraceContext::kTraceMaskSkeletalTracingOn |
+                        TraceContext::kTraceMaskTransientTracingOn,
+                    /*remove=*/0);
+  tracer.TestSetInheritedInitiatorId(12345);
+  EXPECT_THAT(tracer.GetTracerIdentity().initiator_id,
+              Eq(TestTracer::kNotSampled));
+}
+
+TEST(Tracer, GetTracerIdentityTracedReturnsInitiatorId) {
+  TestTracer tracer;
+  tracer.UpdateMask(TraceContext::kTraceMaskRPCTracingOn, /*remove=*/0);
+  tracer.TestSetInheritedInitiatorId(12345);
+  EXPECT_THAT(tracer.GetTracerIdentity().initiator_id, Eq(12345));
+}
+
+TEST(Tracer, GetTracerIdentitySpeculativelyTracedReturnsInitiatorId) {
+  TestTracer tracer;
+  tracer.UpdateMask(TraceContext::kTraceMaskSpeculativeCollectingOn,
+                    /*remove=*/0);
+  tracer.TestSetInheritedInitiatorId(12345);
+  EXPECT_THAT(tracer.GetTracerIdentity().initiator_id, Eq(12345));
 }
 
 TEST(Tracer, ManualStartSetUnrefTime) {

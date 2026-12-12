@@ -43,6 +43,7 @@
 #include "gloop/base/censushandle.h"
 #include "gloop/base/context_access.h"
 #include "gloop/base/tracer.h"
+#include "gloop/base/tracer_identity.h"
 #include "gloop/perftools/tracing/sync_context.h"
 #include "gloop/perftools/tracing/trace_event_listener.h"
 
@@ -160,6 +161,11 @@ void TraceContext::RemoveTraceEventListener(
 
 uint32_t TraceContext::TracerMask() const {
   return get_raw_tracer()->trace_mask();
+}
+
+base::TracerIdentity TraceContext::TracerIdentityFromTracer(
+    const base::Tracer& tracer) {
+  return tracer.GetTracerIdentity();
 }
 
 void TraceContext::set_status(const absl::Status& status) const {

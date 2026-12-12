@@ -117,6 +117,8 @@
 #include "gloop/base/context_origin.h"
 #include "gloop/base/port.h"
 #include "gloop/base/sysinfo.h"
+#include "gloop/base/trace_mask.h"
+#include "gloop/base/tracer_identity.h"
 #include "gloop/perftools/tracing/string_label.h"
 #include "gloop/perftools/tracing/trace_source_location.h"
 
@@ -189,6 +191,15 @@ class TraceContext {
   uint64_t global_id() const { return 0; }
   uint32_t mask() const { return 0; }
   uint64_t initiator_id() const { return 0; }
+  base::TracerIdentity GetTracerIdentity() const {
+    return {
+        .trace_mask = 0,
+        .span_id = rpc_id(),
+        .parent_span_id = 0,
+        .trace_id = 0,
+        .initiator_id = base::TracerIdentity::kNotSampled,
+    };
+  }
   double inverse_sampling_probability() const { return 0; }
   void set_census_handle(const CensusHandle& h) {}
   void set_census_handle(CensusHandle&& h) {}
@@ -198,24 +209,24 @@ class TraceContext {
   void set_origin(base::ContextOrigin&&) {}
   CensusHandle census_handle() const { return CensusHandle(); }
 
-  static const uint32_t kTraceMaskRPCTracingOn = 0x1;
-  static constexpr uint32_t kTraceMaskLayerLocalSamplingOn = 0x4;
-  static const uint32_t kTraceMaskSkeletalTracingOn = 0x10;
-  static constexpr uint32_t kTraceMaskTransientTracingOn = 0x800;
-  static constexpr uint32_t kTraceMaskSherlogTracingOn = 0x4000;
-  static constexpr uint32_t kTraceMaskSpeculativeCollectingOn = 0x8000;
+  static const uint32_t kTraceMaskRPCTracingOn =
+      ::base::TraceMask::kRPCTracingOn;
+  static constexpr uint32_t kTraceMaskLayerLocalSamplingOn =
+      ::base::TraceMask::kLayerLocalSamplingOn;
+  static const uint32_t kTraceMaskSkeletalTracingOn =
+      ::base::TraceMask::kSkeletalTracingOn;
+  static constexpr uint32_t kTraceMaskTransientTracingOn =
+      ::base::TraceMask::kTransientTracingOn;
+  static constexpr uint32_t kTraceMaskSherlogTracingOn =
+      ::base::TraceMask::kSherlogTracingOn;
+  static constexpr uint32_t kTraceMaskSpeculativeCollectingOn =
+      ::base::TraceMask::kSpeculativeCollectingOn;
   static constexpr uint32_t kTraceMaskUserVisibleTracing =
-      kTraceMaskRPCTracingOn | kTraceMaskSpeculativeCollectingOn |
-      kTraceMaskTransientTracingOn | kTraceMaskSherlogTracingOn;
+      ::base::TraceMask::kUserVisibleTracing;
   static constexpr uint32_t kTraceMaskDapperTracing =
-      kTraceMaskRPCTracingOn | kTraceMaskSpeculativeCollectingOn |
-      kTraceMaskSkeletalTracingOn;
+      ::base::TraceMask::kDapperTracing;
 
-  class SkeletalTracingAccess {
-   private:
-    SkeletalTracingAccess() = default;
-    friend class base::Tracer;
-  };
+  using SkeletalTracingAccess = ::base::SkeletalTracingAccess;
 
  private:
   CensusHandle census_handle_;
@@ -454,31 +465,38 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   void set_origin(base::ContextOrigin&&) {}
 #endif
 
+  // TODO: Remove these after updating references to use the
+  // `TraceMask` constants directly.
   // Tracing options, ORed together to form the trace mask:
   // - Is RPC tracing enabled for this TraceContext?
-  static constexpr uint32_t kTraceMaskRPCTracingOn = 0x1;
+  static constexpr uint32_t kTraceMaskRPCTracingOn =
+      ::base::TraceMask::kRPCTracingOn;
 
   // - Was tracing enabled through a non-uniform sampling process (implying
   //   that there can be no simple statistical assumption about the number of
   //   similar traces)?
-  static constexpr uint32_t kTraceMaskNonUniform = 0x2;
+  static constexpr uint32_t kTraceMaskNonUniform =
+      ::base::TraceMask::kNonUniform;
 
   // - Is this TraceContext sampled using layer-local sampling?
   //   This bit is set once we make a layer-local sampling decision and it's
   //   presence/absence is used to determine when we should stop layer-local
   //   sampling. For more information see
   //   <link>.
-  static constexpr uint32_t kTraceMaskLayerLocalSamplingOn = 0x4;
+  static constexpr uint32_t kTraceMaskLayerLocalSamplingOn =
+      ::base::TraceMask::kLayerLocalSamplingOn;
 
   // - Should verbose trace messages (as provided in <path>)
   //   be enabled for this TraceContext?
-  static constexpr uint32_t kTraceMaskVerboseTrace = 0x8;
+  static constexpr uint32_t kTraceMaskVerboseTrace =
+      ::base::TraceMask::kVerboseTrace;
 
   // - Is this TraceContext sampled for skeletal tracing?
   //   Skeletal tracing is a low-overhead tracing mode that is invisible to
   //   applications and rejects all annotations except those added by specific
   //   clients. For more details, see <link>.
-  static constexpr uint32_t kTraceMaskSkeletalTracingOn = 0x10;
+  static constexpr uint32_t kTraceMaskSkeletalTracingOn =
+      ::base::TraceMask::kSkeletalTracingOn;
 
   // - Old clients may use 0x10 to indicate the deprecated "force no propagation
   //   for this TraceContext ot other machines and initiate tracing there".
@@ -491,7 +509,8 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
 
   // - Is this trace rooted on a machine outside of Google? (see
   //   <path>)
-  static constexpr uint32_t kTraceMaskClientRootedTrace = 0x40;
+  static constexpr uint32_t kTraceMaskClientRootedTrace =
+      ::base::TraceMask::kClientRootedTrace;
 
   // - Was the root sampling decision made using the global_id-cutoff method?
   // See <link> and b/184844157 for details of removal.
@@ -513,24 +532,29 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
 
   // - Is transient tracing enabled for this TraceContext? See TraceLevel for
   // details about each of the supported tracing levels.
-  static constexpr uint32_t kTraceMaskTransientTracingOn = 0x800;
-  static constexpr uint32_t kTraceMaskTransientTracingOffset = 11;
+  static constexpr uint32_t kTraceMaskTransientTracingOn =
+      ::base::TraceMask::kTransientTracingOn;
+  static constexpr uint32_t kTraceMaskTransientTracingOffset =
+      ::base::TraceMask::kTransientTracingOffset;
 
   // 0x1000 bit is reserved in Java for
   // MASK_NOT_PROPAGATED_SAMPLING_PROBABILITY.
 
   // Enables fault injection for the session, see <link> for details.
-  static constexpr uint32_t kTraceMaskGoogleWideFaultInjection = 0x2000;
+  static constexpr uint32_t kTraceMaskGoogleWideFaultInjection =
+      ::base::TraceMask::kGoogleWideFaultInjection;
 
   // - Is Sherlog (<link>) tracing (aka privacy-aware tracing) enabled for
   //   this TraceContext? (<link>)
-  static constexpr uint32_t kTraceMaskSherlogTracingOn = 0x4000;
+  static constexpr uint32_t kTraceMaskSherlogTracingOn =
+      ::base::TraceMask::kSherlogTracingOn;
 
   // - Is the speculative collecting enabled for this TraceContext?
   //   When on, the trace data is sent to Dapper but may not be persisted.
   //   Can be enabled or disabled independent of kTraceMaskRPCTracingOn.
   //   Used for <link>.
-  static constexpr uint32_t kTraceMaskSpeculativeCollectingOn = 0x8000;
+  static constexpr uint32_t kTraceMaskSpeculativeCollectingOn =
+      ::base::TraceMask::kSpeculativeCollectingOn;
 
   // The bitmasks below are combinations of various individual bits above.
   // These should ONLY be used by tracing libraries.
@@ -538,20 +562,18 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // This bitmask includes all the types of tracing that are user visible, i.e.
   // detectable by the application.
   static constexpr uint32_t kTraceMaskUserVisibleTracing =
-      kTraceMaskRPCTracingOn | kTraceMaskSpeculativeCollectingOn |
-      kTraceMaskTransientTracingOn | kTraceMaskSherlogTracingOn;
+      ::base::TraceMask::kUserVisibleTracing;
 
   // This bitmask includes all the types of tracing which send data to Dapper.
   static constexpr uint32_t kTraceMaskDapperTracing =
-      kTraceMaskRPCTracingOn | kTraceMaskSpeculativeCollectingOn |
-      kTraceMaskSkeletalTracingOn;
+      ::base::TraceMask::kDapperTracing;
 
   // Available trace mask bits: 0x00ff0000
 
   // - The top 8 bits of the trace mask are reserved for a trace "tag" (see
   //   (perftools/tracing/public/trace_span-impl.h for how this is set).
-  static constexpr uint32_t kTraceMaskTagWidth = 8;
-  static constexpr uint32_t kTraceMaskTagOffset = 32 - kTraceMaskTagWidth;
+  static constexpr uint32_t kTraceMaskTagWidth = ::base::TraceMask::kTagWidth;
+  static constexpr uint32_t kTraceMaskTagOffset = ::base::TraceMask::kTagOffset;
 
   // Set/fetch the trace mask.  The mask should not be set after a tracer
   // has been associated with the context via AdoptTracer().
@@ -575,12 +597,34 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // along with the trace whenever it is present.
   std::optional<double> inverse_sampling_probability() const;
 
+  // Returns the identity and trace mask of this context. With a tracer
+  // attached, returns `GetTracerIdentity()` of that tracer. Without one,
+  // returns this context's own fields, with initiator ID
+  // `kInitiatorNotSetByParent` if the mask is traced or speculatively traced
+  // and `kNotSampled` otherwise.
+  base::TracerIdentity GetTracerIdentity() const {
+    if (const base::Tracer* tracer = get_raw_tracer(); tracer != nullptr) {
+      return TracerIdentityFromTracer(*tracer);
+    }
+    const auto mask = static_cast<uint32_t>(mask_);
+    return {
+        .trace_mask = mask,
+        .span_id = rpc_id_,
+        .parent_span_id = parent_rpc_id_,
+        .trace_id = global_id_,
+        .initiator_id =
+            base::TraceMask(mask).is_traced_or_speculatively_traced()
+                ? base::TracerIdentity::kInitiatorNotSetByParent
+                : base::TracerIdentity::kNotSampled,
+    };
+  }
+
   // Returns true if tracing is on, i.e. the annotations are recorded and sent
   // to Dapper.
   //
   // This is not the same as CanRecordAnnotations(), which indicates that the
   // annotations are recorded but not necessarily sent to Dapper.
-  bool is_traced() const { return mask() & kTraceMaskRPCTracingOn; }
+  bool is_traced() const { return ::base::TraceMask(mask()).is_traced(); }
 
   // Returns true if the trace context is sampled or speculatively traced. In
   // either case, the trace data will be sent out to Dapper. Different from
@@ -591,24 +635,17 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // For other uses, try <link> for advice.
   // TODO: Find a more intuitive name and update the comments.
   bool is_traced_or_speculatively_traced() const {
-    return mask() &
-           (kTraceMaskRPCTracingOn | kTraceMaskSpeculativeCollectingOn);
+    return ::base::TraceMask(mask()).is_traced_or_speculatively_traced();
   }
 
   // Returns true if the trace context is selected by layer-local sampling.
   // Only true, when is_traced() is true.
   bool is_layer_local_sampled() const {
-    return mask() & kTraceMaskLayerLocalSamplingOn;
+    return ::base::TraceMask(mask()).is_layer_local_sampled();
   }
 
   // Grants access to skeletal tracing APIs via the <link>.
-  class SkeletalTracingAccess {
-   private:
-    SkeletalTracingAccess() = default;
-    friend class perftools::tracing::SkeletalTracingAccess;
-    friend class TraceContext;
-    friend class base::Tracer;
-  };
+  using SkeletalTracingAccess = ::base::SkeletalTracingAccess;
 
   // Returns true if this trace context can record annotations.
   // This is useful to guard calls for tracing annotations so that we can avoid
@@ -629,24 +666,22 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   }
 
   // Returns true if this Tracer is skeletally traced.
-  bool is_skeletally_traced(TraceContext::SkeletalTracingAccess) const {
-    return mask() & TraceContext::kTraceMaskSkeletalTracingOn;
+  bool is_skeletally_traced(TraceContext::SkeletalTracingAccess access) const {
+    return ::base::TraceMask(mask()).is_skeletally_traced(access);
   }
 
   // Returns true if this TraceContext is skeletally traced, but *not* normally
   // traced.
-  bool is_only_skeletally_traced(SkeletalTracingAccess) const {
-    return (mask() & (TraceContext::kTraceMaskUserVisibleTracing |
-                      TraceContext::kTraceMaskSkeletalTracingOn)) ==
-           TraceContext::kTraceMaskSkeletalTracingOn;
+  bool is_only_skeletally_traced(SkeletalTracingAccess access) const {
+    return ::base::TraceMask(mask()).is_only_skeletally_traced(access);
   }
 
   // Returns true if the TraceContext is Dapper traced in any form.
   //
   // This is used by applications which need to know if a TraceContext should be
   // propagated over the wire.
-  bool is_traced_any_kind(SkeletalTracingAccess) const {
-    return mask() & kTraceMaskDapperTracing;
+  bool is_traced_any_kind(SkeletalTracingAccess access) const {
+    return ::base::TraceMask(mask()).is_traced_any_kind(access);
   }
 
   // Returns true if skeletal annotations can be recorded to this TraceContext.
@@ -676,7 +711,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   bool has_sync_tracer() const { return !sync_context_.empty(); }
 
   bool has_gwfi_enabled() const {
-    return mask() & kTraceMaskGoogleWideFaultInjection;
+    return ::base::TraceMask(mask()).has_gwfi_enabled();
   }
 
   // Tracing level determines if annotations can be recorded or if they are (or
@@ -870,6 +905,11 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
 
   // The mask of our associated tracer. Caller must ensure tracer is not null.
   uint32_t TracerMask() const;
+
+  // Returns `tracer.GetTracerIdentity()`. Defined out of line because
+  // `base::Tracer` is incomplete in this header.
+  static base::TracerIdentity TracerIdentityFromTracer(
+      const base::Tracer& tracer);
 
   // Replaces the current tracer with a new one. This is functionally
   // equivalent to AdoptTracer() but more suitable for internal use
