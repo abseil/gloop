@@ -24,6 +24,11 @@ load(
     "@rules_cc//cc:cc_test.bzl",
     "cc_test",
 )
+load(
+    "@rules_crubit//bazel:rust_api_from_cpp.bzl",
+    "rust_api_from_cpp",
+)
+load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # Dependencies of //gloop/base that rely on POSIX support.
@@ -85,9 +90,13 @@ cc_test(
 cc_library(
     name = "atomic_sequence_num",
     hdrs = ["atomic_sequence_num.h"],
+    aspect_hints = [
+        ":atomic_sequence_num_rust.hint",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@rules_crubit//support:annotations",
     ],
 )
 
@@ -103,6 +112,36 @@ cc_test(
         "@abseil-cpp//absl/synchronization",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
+    ],
+)
+
+rust_api_from_cpp(
+    name = "atomic_sequence_num_rust",
+    cpp_target = ":atomic_sequence_num",
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    # For now, keep the visibility limited.
+    visibility = ["//visibility:private"],
+)
+
+rust_test(
+    name = "atomic_sequence_num_rust_test",
+    srcs = ["atomic_sequence_num_test.rs"],
+    edition = "2024",
+    tags = [
+        "nomsan",
+        "notsan",
+    ],
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":atomic_sequence_num_rust",
+        "@gloop_crates//:googletest",
+        "@rules_crubit//support:ctor",
     ],
 )
 
@@ -155,6 +194,7 @@ cc_library(
     name = "cancellation_coloring",
     srcs = ["cancellation_coloring.cc"],
     hdrs = ["cancellation_coloring.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = [
         "//gloop/thread/fiber:__subpackages__",
     ],
@@ -183,10 +223,12 @@ cc_test(
 cc_library(
     name = "censushandle",
     hdrs = ["censushandle.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
+        "@rules_crubit//support:annotations",
     ],
 )
 
@@ -243,6 +285,7 @@ cc_library(
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/time",
+        "@rules_crubit//support:annotations",
     ],
     implementation_deps = [
         ":static_threadlocal",
@@ -430,6 +473,7 @@ cc_library(
     name = "hostname",
     srcs = ["hostname.cc"],
     hdrs = ["hostname.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
@@ -1212,6 +1256,7 @@ cc_library(
     name = "sysinfo",
     srcs = ["sysinfo.cc"],
     hdrs = ["sysinfo.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = ["//visibility:public"],
     deps = [
         ":port",
@@ -1318,6 +1363,9 @@ cc_library(
     name = "timer",
     srcs = ["timer.cc"],
     hdrs = ["timer.h"],
+    aspect_hints = [
+        "@rules_crubit//features:assume_this_lifetimes",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":port",
@@ -1329,6 +1377,7 @@ cc_library(
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
+        "@rules_crubit//support:annotations",
     ],
     implementation_deps = [
         ":walltime",
@@ -1392,6 +1441,10 @@ cc_library(
     name = "tracecontext",
     srcs = ["tracecontext.cc"],
     hdrs = ["tracecontext.h"],
+    aspect_hints = [
+        ":tracecontext_rust.hint",
+        "@rules_crubit//features:assume_this_lifetimes",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         ":censushandle",
@@ -1411,6 +1464,7 @@ cc_library(
         "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/strings:string_view",
+        "@rules_crubit//support:annotations",
     ],
     implementation_deps = [
         ":tracer",
@@ -1419,6 +1473,17 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
     ],
+)
+
+rust_api_from_cpp(
+    name = "tracecontext_rust",
+    srcs = ["tracecontext.rs"],
+    cpp_target = ":tracecontext",
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
 )
 
 cc_library(
@@ -1432,6 +1497,9 @@ cc_library(
     name = "walltime",
     srcs = ["walltime.cc"],
     hdrs = ["walltime.h"],
+    aspect_hints = [
+        ":walltime_rust.hint",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
@@ -1454,6 +1522,35 @@ cc_test(
         "@abseil-cpp//absl/time",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
+    ],
+)
+
+rust_api_from_cpp(
+    name = "walltime_rust",
+    srcs = ["walltime.rs"],
+    cpp_target = ":walltime",
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+)
+
+rust_test(
+    name = "walltime_test",
+    srcs = ["walltime_test.rs"],
+    edition = "2024",
+    tags = [
+        "nomsan",
+        "notsan",
+    ],
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":walltime_rust",
+        "@gloop_crates//:googletest",
     ],
 )
 
@@ -1908,6 +2005,7 @@ cc_library(
     name = "googleinit",
     srcs = ["googleinit.cc"],
     hdrs = ["googleinit.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
@@ -2510,6 +2608,7 @@ cc_library(
         "tracer.cc",
     ],
     hdrs = ["tracer.h"],
+    aspect_hints = ["@rules_crubit//features:disabled"],
     visibility = ["//visibility:public"],
     deps = [
         ":censushandle",
@@ -2539,6 +2638,7 @@ cc_library(
         "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/types:source_location",
+        "@rules_crubit//support:annotations",
     ],
     implementation_deps = [
         "//gloop/base/internal:effective_user_id",
@@ -2550,12 +2650,22 @@ cc_library(
 cc_library(
     name = "tracer_ffi",
     hdrs = ["tracer_ffi.h"],
+    aspect_hints = [":tracer_ffi_rust.hint"],
     deps = [
         ":tracecontext",
         ":tracer",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
     ],
+)
+
+rust_api_from_cpp(
+    name = "tracer_ffi_rust",
+    cpp_target = ":tracer_ffi",
+    target_compatible_with = select({
+        "//gloop:libstdcxx_enabled": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

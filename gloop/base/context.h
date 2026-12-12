@@ -49,6 +49,7 @@
 #include "gloop/base/tracecontext.h"
 #include "gloop/perftools/tracing/string_label.h"
 #include "gloop/perftools/tracing/trace_source_location.h"
+#include "support/annotations.h"
 
 namespace security {
 namespace context {
@@ -84,7 +85,7 @@ class WithLifetimeBoundContext;
 }  // namespace subtle
 
 // This type is thread-compatible.
-class ABSL_ATTRIBUTE_TRIVIAL_ABI Context {
+class ABSL_ATTRIBUTE_TRIVIAL_ABI CRUBIT_UNSAFE_IMPL("Send", "Sync") Context {
  public:
   struct ThreadInitType {};
   inline constexpr static ThreadInitType kThread{};
@@ -122,18 +123,26 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI Context {
   // context.
   //
   // The reference remains valid only until this object is next modified.
+  CRUBIT_PUB_CRATE
+  CRUBIT_RUST_NAME("internal_trace_context")
   const TraceContext& trace_context() const { return tc_; }
 
   // Set the trace information returned by the `trace_context` accessor.
+  CRUBIT_PUB_CRATE
+  CRUBIT_RUST_NAME("internal_set_trace_context")
   void set_trace_context(TraceContext tc) { tc_ = std::move(tc); }
 
   // Returns the CensusHandle for this context.
   //
   // Initialized to a default handle when constructed via Context::kDefault.
+  CRUBIT_PUB_CRATE
+  CRUBIT_RUST_NAME("internal_census_handle")
   CensusHandle census_handle() const { return tc_.census_handle(); }
 
   // Sets the Census handle. Most users will want stats_census::Tagger or
   // WithCensusHandle.
+  CRUBIT_PUB_CRATE
+  CRUBIT_RUST_NAME("internal_set_census_handle")
   void set_census_handle(CensusHandle handle) {
     tc_.set_census_handle(std::move(handle));
   }
@@ -144,9 +153,13 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI Context {
   // libraries may define stronger specifications against.
   //
   // Initialized to InfiniteFuture() when constructed via Context::kDefault.
+  CRUBIT_PUB_CRATE
+  CRUBIT_RUST_NAME("internal_deadline")
   absl::Time deadline() const;
 
   // Sets the value returned by the `deadline` accessor.
+  CRUBIT_PUB_CRATE
+  CRUBIT_RUST_NAME("internal_set_deadline")
   void set_deadline(const absl::Time d) { deadline_ = d; }
 
   struct [[deprecated("Use the default constructor.")]] DefaultInitType {};
@@ -202,6 +215,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI Context {
  public:
   // For internal implementation details only. Do not use from outside of
   // gloop/base/context.*.
+  CRUBIT_PUB_CRATE
   const CensusHandle& base_internal_census_handle_ref() const
       ABSL_ATTRIBUTE_LIFETIME_BOUND {
     return census_handle_ref();

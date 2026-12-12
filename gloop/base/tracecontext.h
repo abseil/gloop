@@ -119,6 +119,7 @@
 #include "gloop/base/sysinfo.h"
 #include "gloop/perftools/tracing/string_label.h"
 #include "gloop/perftools/tracing/trace_source_location.h"
+#include "support/annotations.h"
 
 // Indicates that the base::Context TraceContext API is supported in this build.
 // Otherwise, a nonfunctional TraceContext compatibility shim is provided to
@@ -271,7 +272,8 @@ class TraceSpan;
 }  // namespace perftools::tracing
 
 // TraceContext is thread-compatible.
-class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
+class CRUBIT_UNSAFE_IMPL("Send", "Sync") ABSL_ATTRIBUTE_TRIVIAL_ABI
+    TraceContext {
  public:
   struct ThreadInitType {};
   inline static constexpr ThreadInitType kThread{};

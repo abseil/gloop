@@ -91,11 +91,30 @@ jobs:
         with:
           bazelisk-cache: true
           cache-save: true
-          external-cache: true
-          repository-cache: |
-            - MODULE.bazel
-            - gloop/examples/MODULE.bazel
-            - .bazelversion
+          # Rely on external-cache (with --repo_contents_cache= in bazel9.bazelrc)
+          # instead of repository-cache to stay well within GitHub's 10 GiB limit.
+          repository-cache: false
+          # Include .bazelversion to isolate Bazel 8 vs Bazel 9 .marker files and
+          # include patch files so patch-only PRs invalidate only affected repos.
+          external-cache: |
+            manifest:
+              abseil-cpp+: [MODULE.bazel, .bazelversion]
+              boringssl+: [MODULE.bazel, .bazelversion]
+              flatbuffers+: [MODULE.bazel, .bazelversion]
+              fuzztest+: [MODULE.bazel, gloop/fuzztest.patch, .bazelversion]
+              googleapis+: [MODULE.bazel, .bazelversion]
+              grpc+: [MODULE.bazel, .bazelversion]
+              protobuf+: [MODULE.bazel, .bazelversion]
+              protobuf++protoc+prebuilt_protoc.linux_x86_64: [MODULE.bazel, .bazelversion]
+              rules_crubit+: [MODULE.bazel, gloop/crubit.patch, .bazelversion]
+              rules_crubit++crubit_toolchains+llvm-raw: [MODULE.bazel, gloop/crubit.patch, .bazelversion]
+              rules_crubit++crubit_toolchains+rust_linux_x86_64__x86_64-unknown-linux-gnu__nightly_tools: [MODULE.bazel, gloop/crubit.patch, .bazelversion]
+              rules_crubit++crubit_toolchains+rust_linux_aarch64__aarch64-unknown-linux-gnu__nightly_tools: [MODULE.bazel, gloop/crubit.patch, .bazelversion]
+              rules_go+: [MODULE.bazel, .bazelversion]
+              rules_kotlin+: [MODULE.bazel, .bazelversion]
+              rules_python++python+python_3_11_x86_64-unknown-linux-gnu: [MODULE.bazel, .bazelversion]
+              rules_rust+: [MODULE.bazel, .bazelversion]
+              rules_rust++rust_host_tools+rust_host_tools: [MODULE.bazel, .bazelversion]
           google-credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazelrc: >
             common
@@ -156,11 +175,8 @@ jobs:
           bazelisk-cache: true
           # Avoid polluting the main build cache with lightweight failed builds.
           cache-save: false
-          external-cache: true
-          repository-cache: |
-            - MODULE.bazel
-            - gloop/examples/MODULE.bazel
-            - .bazelversion
+          external-cache: false
+          repository-cache: false
           google-credentials: ${{ secrets.GAR_SERVICE_ACCOUNT }}
           bazelrc: common --config=remote${{ matrix.config.arch-suffix }}
 

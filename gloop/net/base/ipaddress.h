@@ -84,6 +84,7 @@
 #include "gloop/util/endian/endian.h"
 #include "gloop/util/gtl/value_or_die.h"
 #include "gloop/util/tuple/components/dump_vars.h"
+#include "support/annotations.h"
 
 #ifdef _WIN32
 
@@ -120,7 +121,10 @@ absl::StatusOr<SocketAddress> MakeSocketAddressFromSockaddrIn6(
     const sockaddr_in6& sin6);
 bool IsInitializedRange(const IPRange& range);
 
-class IPAddress {
+class
+    // SAFETY: IPAddress is a plain value type with no interior mutability or
+    // thread-local state.
+    CRUBIT_UNSAFE_IMPL("Send", "Sync") CRUBIT_OVERRIDE_DEBUG(false) IPAddress {
  public:
   // Default constructor. Leaves the object in an empty state.
   // The empty state is analogous to a NULL pointer; the only operations
@@ -711,7 +715,10 @@ struct ToStringJoinFormatter {
 // Forward declaration. See definition below.
 int IPAddressLength(const IPAddress& ip);
 
-class IPRange {
+class
+    // SAFETY: IPRange is a plain value type with no interior mutability or
+    // thread-local state.
+    CRUBIT_UNSAFE_IMPL("Send", "Sync") CRUBIT_OVERRIDE_DEBUG(false) IPRange {
  public:
   // Default constructor. Leaves the object in an empty state.
   // The empty state is analogous to a NULL pointer; the only operations
@@ -1016,6 +1023,7 @@ inline absl::uint128 IPAddressToUInt128(const IPAddress& addr) {
 // these checks fails.
 absl::StatusOr<IPAddress> MakeIPAddressWithScopeId(const in6_addr& addr,
                                                    uint32_t scope_id);
+CRUBIT_RUST_NAME("MakeIPAddressWithScopeInterfaceName")
 absl::StatusOr<IPAddress> MakeIPAddressWithScopeId(const in6_addr& addr,
                                                    absl::string_view ifname);
 
@@ -1035,6 +1043,8 @@ absl::StatusOr<SocketAddress> MakeSocketAddressFromSockaddrIn6(
 //
 // Note that in particular, this function does not do DNS lookup.
 //
+// Name collision with StatusOr-returning version.
+CRUBIT_DO_NOT_BIND
 ABSL_MUST_USE_RESULT bool StringToIPAddress(absl::string_view str,
                                             IPAddress* out);
 
@@ -1055,6 +1065,8 @@ absl::StatusOr<IPAddress> StringToIPAddressWithOptionalScope(
 
 // StringToIPAddress conversion methods that CHECK()-fail on invalid input.
 // Not a good idea to use on user-provided input.
+// Name collision with absl::string_view version.
+CRUBIT_DO_NOT_BIND
 inline IPAddress StringToIPAddressOrDie(const char* absl_nonnull str) {
   IPAddress ip;
   CHECK(StringToIPAddress(str, &ip)) << "Invalid IP " << str;
@@ -1070,8 +1082,11 @@ inline IPAddress StringToIPAddressOrDie(absl::string_view str) {
 // since it can fail (in which case it returns false, and the contents of
 // "out" is undefined). If only validation is required, "out" can be set to
 // nullptr.
+CRUBIT_DO_NOT_BIND
 ABSL_MUST_USE_RESULT bool PackedStringToIPAddress(absl::string_view str,
                                                   IPAddress* out);
+// Name collision with absl::string_view version.
+CRUBIT_DO_NOT_BIND
 ABSL_MUST_USE_RESULT inline bool PackedStringToIPAddress(const char* str,
                                                          size_t len,
                                                          IPAddress* out) {
@@ -1089,6 +1104,8 @@ inline IPAddress PackedStringToIPAddressOrDie(absl::string_view str) {
       << "Invalid packed IP address of length " << str.length();
   return ip;
 }
+// Name collision with absl::string_view version.
+CRUBIT_DO_NOT_BIND
 inline IPAddress PackedStringToIPAddressOrDie(const char* str, size_t len) {
   return PackedStringToIPAddressOrDie(absl::string_view(str, len));
 }
@@ -1181,6 +1198,7 @@ bool IsLoopbackIPAddress(const IPAddress& ip);
 
 // Choose a random IPAddress from a span of same.  Requires that `ips` is
 // non-empty.
+CRUBIT_RUST_NAME("ChooseRandomIPAddressFromSpan")
 IPAddress ChooseRandomIPAddress(absl::Span<const IPAddress> ips);
 
 // Choose a random IPAddress from the given IPRange.
@@ -1478,6 +1496,8 @@ inline bool IsInitializedSocketAddress(const SocketAddress& addr) {
 // family (e.g. /32 or /128).  Additionally, IPv4 ranges may have a netmask
 // specifier in the older dotted quad format, e.g. "/255.255.0.0".
 //
+// Name collision with StatusOr-returning version.
+CRUBIT_DO_NOT_BIND
 ABSL_MUST_USE_RESULT bool StringToIPRange(absl::string_view str, IPRange* out);
 
 // Converts the given IPv4 or IPv6 subnet mask in textual form into an IPRange
@@ -1497,6 +1517,8 @@ inline IPRange StringToIPRangeOrDie(absl::string_view str) {
 // of returning an error in the event of an improperly zeroed out mask (ie.,
 // 192.168.0.0/8 will automatically be changed to 192.0.0.0/8).
 //
+// Name collision with StatusOr-returning version.
+CRUBIT_DO_NOT_BIND
 ABSL_MUST_USE_RESULT bool StringToIPRangeAndTruncate(absl::string_view str,
                                                      IPRange* out);
 
@@ -1528,6 +1550,8 @@ inline IPRange TruncatedAddressToIPRange(const IPAddress& host, int length) {
 // Parse a "binary" or packed string containing a *truncated* IPRange of IPv4
 // or IPv6 addresses. If this string contains an IPRange that is not truncated
 // then it will return false. See IPRange::ToPackedString for more information.
+// Name collision with StatusOr-returning version.
+CRUBIT_DO_NOT_BIND
 ABSL_MUST_USE_RESULT bool PackedStringToIPRange(absl::string_view str,
                                                 IPRange* out);
 

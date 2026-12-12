@@ -27,6 +27,7 @@
 #include "absl/functional/any_invocable.h"
 #include "gloop/base/walltime.h"
 #include "gloop/util/gtl/intrusive_heap.h"
+#include "support/annotations.h"
 
 // TimedCall runs a procedure at a given time within one of its internal
 // threads, without depending on selectservers or subclassing.
@@ -87,7 +88,7 @@
 //    c->tc.Set(c->next_run += c->period, absl::bind_front(&Periodic, c));
 
 // This class is thread safe.
-class TimedCall {
+class CRUBIT_UNSAFE_IMPL("Send", "Sync") TimedCall {
  public:
   TimedCall();  // sets deadline_ and f_ to 0.  See Set().
 

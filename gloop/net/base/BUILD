@@ -59,6 +59,7 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:compare",
         "@abseil-cpp//absl/types:span",
+        "@rules_crubit//support:annotations",
     ],
 )
 
