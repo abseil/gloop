@@ -1513,6 +1513,7 @@ void* Thread::ThreadBody(void* arg) {
     prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, stackaddr, stacksize,
           thread_stack_name);
 
+#if !defined(GOOGLE_LIBC_IS_LLVM_LIBC)
     const size_t tls_size = GetTLSSize();
     if (tls_size > 0 && tls_size <= stacksize) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -1536,7 +1537,24 @@ void* Thread::ThreadBody(void* arg) {
               thread_stack_name);
       }
     }
+#endif  // !defined(GOOGLE_LIBC_IS_LLVM_LIBC)
   }
+#if defined(GOOGLE_LIBC_IS_LLVM_LIBC)
+  // LLVM-libc maps each thread's TCB, static TLS, and descriptor in a separate
+  // anonymous VMA from the stack, so annotate the entire VMA directly.
+  {
+    void* tlsaddr = nullptr;
+    size_t tlssize = 0;
+    if (pthread_gettls_np(pthread_self(), &tlsaddr, &tlssize) == 0 &&
+        tlsaddr != nullptr && tlssize > 0) {
+      char thread_tls_name[32];
+      absl::SNPrintF(thread_tls_name, sizeof(thread_tls_name), "tls:%u",
+                     thread_info->thread_id_);
+      prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, tlsaddr, tlssize,
+            thread_tls_name);
+    }
+  }
+#endif  // defined(GOOGLE_LIBC_IS_LLVM_LIBC)
 #endif  // HAVE_GOOGLE_THREAD_STACK
 
   this_thread->Run();
