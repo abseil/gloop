@@ -439,7 +439,7 @@ void Fiber::Body() {
 }
 
 void Fiber::InternalJoin() {
-  Select({joinable_.OnEvent()});
+  Select({joinable_.OnEvent()}, "Fiber::Join");
   MarkJoined();
 }
 
@@ -480,7 +480,7 @@ std::pair<Fiber::CleanupFn*, bool> Fiber::MarkFinished() {
     // This fiber has become joinable as it, and all children, are finished.
     // We only signal attached fibers as detached fibers are self-joining.
     if (cleanup == nullptr) {
-      joinable_.Notify();
+      joinable_.Notify("Fiber::Joinable");
     }
     return {cleanup, true};
   }
