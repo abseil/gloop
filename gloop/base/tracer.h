@@ -103,6 +103,7 @@
 #include "gloop/base/time/time_unix_nanos.h"
 #include "gloop/base/trace_mask.h"
 #include "gloop/base/tracecontext.h"
+#include "gloop/base/tracer_identity.h"
 #include "gloop/base/tracing_types.h"
 #include "gloop/base/walltime.h"
 #include "gloop/base/xray/tracing_annotations.h"
@@ -824,6 +825,23 @@ class Tracer {
     return (initiator_id() & kSpeculativeRoot) != 0;
   }
 
+  // Returns this tracer's identity and current trace mask. The initiator ID is
+  // `initiator_id()` if the mask is traced or speculatively traced, and
+  // `kNotSampled` otherwise: `UpdateMask()` can clear those bits without
+  // resetting the initiator ID.
+  TracerIdentity GetTracerIdentity() const {
+    const uint32_t mask = trace_mask();
+    return {
+        .trace_mask = mask,
+        .span_id = span_id_,
+        .parent_span_id = parent_span_id_,
+        .trace_id = trace_id_,
+        .initiator_id = TraceMask(mask).is_traced_or_speculatively_traced()
+                            ? initiator_id()
+                            : kNotSampled,
+    };
+  }
+
   // This does nothing today, but used to be useful for debugging in special
   // compilation modes. If you are here because you are debugging a leaked
   // tracer in a situation where you are able to recompile the binary, see
@@ -1015,18 +1033,30 @@ class Tracer {
   //
   // The value returned by initiator_id() when the context is not sampled (i.e.
   // is_traced() returns false).
-  static constexpr uint64_t kNotSampled{0};
+  static constexpr uint64_t kNotSampled{TracerIdentity::kNotSampled};
   // The value returned by initiator_id() when the context is sampled, but
   // initiator ID could not be obtained from the parent.
-  static constexpr uint64_t kInitiatorNotSetByParent{1};
+  static constexpr uint64_t kInitiatorNotSetByParent{
+      TracerIdentity::kInitiatorNotSetByParent};
 
   friend class TraceChannel;
 
   // Default constructor initializes itself using an empty context.
   Tracer() = default;
 
+  // Initializes the identity and trace mask from `identity`, in the
+  // initializer list, so construction does no atomic stores.
+  explicit Tracer(const TracerIdentity& identity)
+      : span_id_(identity.span_id),
+        parent_span_id_(identity.parent_span_id),
+        trace_id_(identity.trace_id),
+        initiator_id_(identity.initiator_id),
+        trace_mask_(identity.trace_mask) {}
+
   // Alternate constructor initializes itself from |tc|.
-  explicit Tracer(const TraceContext& tc);
+  [[deprecated("Use the overload that takes TracerIdentity")]]
+  ABSL_REFACTOR_INLINE explicit Tracer(const TraceContext& tc)
+      : Tracer(tc.GetTracerIdentity()) {}
 
   // Adds a TraceStringFormatter-generated trace entry for 'channel_id'
   // (with an associated timestamp)

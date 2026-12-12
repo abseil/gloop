@@ -1402,6 +1402,7 @@ cc_library(
         ":sysinfo",
         ":trace_mask",
         ":tracer",  # buildcleaner: keep
+        ":tracer_identity",
         ":xray_tracing_annotations",
         "//gloop:enforce_gloop_support",
         "//gloop/perftools/tracing:sync_context",
@@ -2526,6 +2527,13 @@ cc_test(
 )
 
 cc_library(
+    name = "tracer_identity",
+    hdrs = ["tracer_identity.h"],
+    visibility = ["//visibility:public"],
+    deps = ["//gloop:enforce_gloop_support"],
+)
+
+cc_library(
     name = "tracer",
     srcs = [
         # TODO: Break the Tracer<->TraceContext circular dependency.
@@ -2542,6 +2550,7 @@ cc_library(
         ":reference_tracker",
         ":sysinfo",
         ":trace_mask",
+        ":tracer_identity",
         ":tracing_types",
         ":walltime",
         ":xray_tracing_annotations",
@@ -2594,6 +2603,7 @@ cc_test(
         ":mock_tracer",
         ":tracecontext",
         ":tracer",
+        ":tracer_identity",
         ":tracing_types",
         ":walltime",
         "//gloop:gloop_test_main",
