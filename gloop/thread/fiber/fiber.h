@@ -135,6 +135,7 @@
 #include "gloop/thread/fiber/select.h"
 #include "gloop/thread/fiber/selectables.h"
 #include "gloop/util/gtl/intrusive_list.h"
+#include "support/annotations.h"
 
 namespace thread {
 
@@ -153,7 +154,8 @@ class CancellationList {
   friend class Fiber;
 };
 
-class Fiber : private gtl::intrusive_link<Fiber, CancellationList::Tag> {
+class CRUBIT_UNSAFE_IMPL("Send", "Sync") Fiber
+    : private gtl::intrusive_link<Fiber, CancellationList::Tag> {
  public:
   // A tag type that disambiguates the root fiber constructor.
   struct RootFiber final {};

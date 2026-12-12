@@ -128,6 +128,7 @@ cc_library(
     name = "protoutil",
     srcs = ["protoutil.cc"],
     hdrs = ["protoutil.h"],
+    aspect_hints = ["@rules_crubit//features:supported"],
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
@@ -136,6 +137,7 @@ cc_library(
         "@abseil-cpp//absl/time",
         "@protobuf//:duration_cc_proto",
         "@protobuf//:timestamp_cc_proto",
+        "@rules_crubit//support:annotations",
     ],
     implementation_deps = ["@abseil-cpp//absl/strings"],
 )

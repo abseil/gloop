@@ -1,0 +1,738 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -56,8 +56,6 @@
+ use_repo(
+     crubit_toolchains,
+     "llvm-raw",
+-    "llvm_toolchain",
+-    "llvm_version_check",
+     "rust_toolchains",
+ )
+ 
+@@ -75,7 +73,6 @@
+ 
+ register_toolchains(
+     "@rust_toolchains//:all",
+-    "@llvm_toolchain//:all",
+     "//common/bazel_support/toolchains:cc_bindings_from_rs_on_demand_linux",
+     "//common/bazel_support/toolchains:rs_bindings_from_cc_on_demand_linux",
+ )
+diff --git a/bazel/extensions.bzl b/bazel/extensions.bzl
+--- a/bazel/extensions.bzl
++++ b/bazel/extensions.bzl
+@@ -67,10 +67,18 @@
+         default = "",
+         doc = "LLVM commit SHA to fetch when building `rs_bindings_from_cc` from source.",
+     ),
++    "llvm_dev_date": attr.string(
++        default = "",
++        doc = "Optional YYYYmmDD UTC dev date for `llvm_source_commit` (skips python3 script during fetch).",
++    ),
+     "use_crubit_llvm": attr.bool(
+         default = True,
+         doc = "Whether to fetch Crubit's LLVM source tree for building `rs_bindings_from_cc` from source.",
+     ),
++    "use_llvm_toolchain": attr.bool(
++        default = True,
++        doc = "Whether to register Crubit's prebuilt LLVM toolchain repository.",
++    ),
+ }
+ 
+ # Upstream LLVM's Linux x86_64 release tarballs (e.g. LLVM 23.1.0) are built on
+@@ -195,36 +203,38 @@
+         fail("Please specify a Rust version with the `rust_version` attribute.")
+ 
+     # 2. Define LLVM repository
+-    final_llvm_version = (
+-        getattr(config, "llvm_version", "") or
+-        getattr(crubit_cfg, "llvm_version", "")
+-    )
+-    final_urls = getattr(config, "llvm_urls", None)
+-    final_sha256 = getattr(config, "llvm_sha256", None)
+-    final_strip_prefix = getattr(config, "llvm_strip_prefix", None)
+-
+-    # Perform LLVM version check against system rustc
+-    llvm_version_check(
+-        name = "llvm_version_check",
+-        llvm_version = final_llvm_version,
+-    )
+-
+-    if not final_urls and not final_llvm_version:
+-        fail("Please specify an LLVM version or a custom LLVM via llvm_urls, llvm_sha256, and llvm_strip_prefix.")
+-    elif final_urls:
+-        _crubit_llvm_toolchain(
+-            name = "llvm_toolchain",
+-            llvm_version = final_llvm_version,
+-            urls = {"": final_urls},
+-            sha256 = {"": final_sha256},
+-            strip_prefix = {"": final_strip_prefix},
+-        )
+-    else:
+-        _crubit_llvm_toolchain(
+-            name = "llvm_toolchain",
++    use_llvm_toolchain = getattr(config, "use_llvm_toolchain", True)
++    if use_llvm_toolchain:
++        final_llvm_version = (
++            getattr(config, "llvm_version", "") or
++            getattr(crubit_cfg, "llvm_version", "")
++        )
++        final_urls = getattr(config, "llvm_urls", None)
++        final_sha256 = getattr(config, "llvm_sha256", None)
++        final_strip_prefix = getattr(config, "llvm_strip_prefix", None)
++
++        # Perform LLVM version check against system rustc
++        llvm_version_check(
++            name = "llvm_version_check",
+             llvm_version = final_llvm_version,
+         )
+ 
++        if not final_urls and not final_llvm_version:
++            fail("Please specify an LLVM version or a custom LLVM via llvm_urls, llvm_sha256, and llvm_strip_prefix.")
++        elif final_urls:
++            _crubit_llvm_toolchain(
++                name = "llvm_toolchain",
++                llvm_version = final_llvm_version,
++                urls = {"": final_urls},
++                sha256 = {"": final_sha256},
++                strip_prefix = {"": final_strip_prefix},
++            )
++        else:
++            _crubit_llvm_toolchain(
++                name = "llvm_toolchain",
++                llvm_version = final_llvm_version,
++            )
++
+     # 3. Define Rust repository (delegated to rules_rust)
+     rust_kwargs = {}
+     if config:
+@@ -233,15 +243,13 @@
+         # Defaults if no configure tag is present
+         rust_kwargs = {
+             "allocator_library": Label("@rules_rust//ffi/rs:empty"),
++            "dev_components": True,
+             "edition": "2024",
+             "extra_target_triples": DEFAULT_EXTRA_TARGET_TRIPLES,
+             "global_allocator_library": Label("@rules_rust//ffi/rs:empty"),
+             "urls": DEFAULT_STATIC_RUST_URL_TEMPLATES,
+         }
+ 
+-    # We need to always include dev components because Crubit needs them internally.
+-    rust_kwargs["dev_components"] = True
+-
+     # Stringify labels as required by the underlying repository rules
+     if rust_kwargs.get("allocator_library"):
+         rust_kwargs["allocator_library"] = str(rust_kwargs["allocator_library"])
+@@ -254,7 +262,7 @@
+         hub_name = "rust_toolchains",
+         versions = [rust_version],
+         toolchain_triples = dict(DEFAULT_TOOLCHAIN_TRIPLES),
+-        rustfmt_toolchain_triples = DEFAULT_TOOLCHAIN_TRIPLES,
++        rustfmt_toolchain_triples = DEFAULT_TOOLCHAIN_TRIPLES if use_llvm_toolchain else {},
+         compact_windows_names = True,
+         **rust_kwargs
+     )
+@@ -272,7 +280,16 @@
+         )
+         if not commit:
+             fail("Please configure LLVM commit via crubit_toolchains.configure(llvm_source_commit = ...)")
+-        llvm_source_fetch(name = "llvm-raw", commit = commit)
++        dev_date = (
++            root_cfg.llvm_dev_date or
++            getattr(crubit_cfg, "llvm_dev_date", "")
++        )
++        llvm_source_fetch(
++            name = "llvm-raw",
++            commit = commit,
++            dev_date = dev_date,
++            include_libcxx_headers = not use_llvm_toolchain,
++        )
+ 
+     return ctx.extension_metadata(reproducible = True)
+ 
+diff --git a/bazel/llvm_source.bzl b/bazel/llvm_source.bzl
+--- a/bazel/llvm_source.bzl
++++ b/bazel/llvm_source.bzl
+@@ -100,44 +100,174 @@
+ 
+     repository_ctx.file(build_path, content, executable = False)
+ 
++_LIBCXX_CONFIG_SITE = """#ifndef _LIBCPP___CONFIG_SITE
++#define _LIBCPP___CONFIG_SITE
++
++#define _LIBCPP_ABI_VERSION 1
++#define _LIBCPP_ABI_NAMESPACE __1
++#define _LIBCPP_ABI_FORCE_ITANIUM 0
++#define _LIBCPP_ABI_FORCE_MICROSOFT 0
++#define _LIBCPP_HAS_THREADS 1
++#define _LIBCPP_HAS_MONOTONIC_CLOCK 1
++#define _LIBCPP_HAS_MUSL_LIBC 0
++#define _LIBCPP_HAS_THREAD_API_PTHREAD 1
++#define _LIBCPP_HAS_THREAD_API_EXTERNAL 0
++#define _LIBCPP_HAS_THREAD_API_WIN32 0
++#define _LIBCPP_HAS_THREAD_API_C11 0
++/* #undef _LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS */
++#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 0
++/* #undef _LIBCPP_NO_VCRUNTIME */
++/* #undef _LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION */
++#define _LIBCPP_HAS_FILESYSTEM 1
++#define _LIBCPP_HAS_RANDOM_DEVICE 1
++#define _LIBCPP_HAS_LOCALIZATION 1
++#define _LIBCPP_HAS_UNICODE 1
++#define _LIBCPP_HAS_WIDE_CHARACTERS 1
++#define _LIBCPP_HAS_TIME_ZONE_DATABASE 1
++#define _LIBCPP_INSTRUMENTED_WITH_ASAN 0
++
++// PSTL backends
++/* #undef _LIBCPP_PSTL_BACKEND_SERIAL */
++#define _LIBCPP_PSTL_BACKEND_STD_THREAD
++/* #undef _LIBCPP_PSTL_BACKEND_LIBDISPATCH */
++
++// Hardening.
++#define _LIBCPP_HARDENING_MODE_DEFAULT 2
++#define _LIBCPP_ASSERTION_SEMANTIC_DEFAULT 2
++
++// C libraries
++#define _LIBCPP_LIBC_PICOLIBC 0
++#define _LIBCPP_LIBC_NEWLIB 0
++#define _LIBCPP_LIBC_LLVM_LIBC 0
++
++#endif // _LIBCPP___CONFIG_SITE
++"""
++
++_KEEP_TOP_DIRS = {
++    "cmake": True,
++    "llvm": True,
++    "clang": True,
++    "clang-tools-extra": True,
++    "libc": True,
++    "third-party": True,
++    "utils": True,
++    "libcxx_stl": True,
++}
++
++def _materialize_libcxx_headers(repository_ctx):
++    if not repository_ctx.path("libcxx/include").exists:
++        return
++    assertion_handler = repository_ctx.read("libcxx/vendor/llvm/default_assertion_handler.in")
++    modulemap = repository_ctx.read("libcxx/include/module.modulemap.in").replace(
++        "@LIBCXX_CONFIG_SITE_MODULE_ENTRY" + "@",
++        'textual header "__config_site"',
++    )
++    res = repository_ctx.execute([
++        "bash",
++        "-c",
++        "mkdir -p libcxx_stl/include/c++ && mv libcxx/include libcxx_stl/include/c++/v1",
++    ])
++    if res.return_code != 0:
++        fail("Failed to materialize libcxx headers: %s" % res.stderr)
++    for unused in (
++        "libcxx_stl/include/c++/v1/CMakeLists.txt",
++        "libcxx_stl/include/c++/v1/__config_site.in",
++        "libcxx_stl/include/c++/v1/module.modulemap.in",
++        "libcxx_stl/include/c++/v1/target.modulemap",
++        "libcxx_stl/include/c++/v1/__cxx03/__config_site.in",
++    ):
++        repository_ctx.delete(unused)
++    repository_ctx.file("libcxx_stl/include/c++/v1/__assertion_handler", assertion_handler, executable = False)
++    repository_ctx.file("libcxx_stl/include/c++/v1/module.modulemap", modulemap, executable = False)
++    repository_ctx.file("libcxx_stl/include/c++/v1/__config_site", _LIBCXX_CONFIG_SITE, executable = False)
++
++def _prune_llvm_source(repository_ctx):
++    for entry in repository_ctx.path(".").readdir():
++        if entry.is_dir and entry.basename not in _KEEP_TOP_DIRS:
++            repository_ctx.delete(entry)
++
++    if repository_ctx.path("utils").exists:
++        for entry in repository_ctx.path("utils").readdir():
++            if entry.basename != "bazel":
++                repository_ctx.delete(entry)
++
++    repository_ctx.delete("third-party/benchmark")
++
++    res = repository_ctx.execute([
++        "bash",
++        "-c",
++        "mkdir -p mlir && find llvm clang clang-tools-extra libc -type d " +
++        "'(' -name test -o -name tests -o -name unittests -o -name docs -o -name examples -o -name benchmarks ')' " +
++        "-prune -exec rm -rf {} +",
++    ])
++    if res.return_code != 0:
++        fail("Failed to prune LLVM source tree: %s" % res.stderr)
++
++    overlay_root = repository_ctx.path(_OVERLAY.rstrip("/"))
++    stack = [""]
++    for _ in range(10000):
++        if not stack:
++            break
++        rel = stack.pop()
++        cur = overlay_root.get_child(rel) if rel else overlay_root
++        for entry in cur.readdir():
++            if not entry.is_dir:
++                continue
++            child_rel = (rel + "/" + entry.basename) if rel else entry.basename
++            if not repository_ctx.path(child_rel).exists:
++                repository_ctx.delete(entry)
++            else:
++                stack.append(child_rel)
++
+ def _llvm_source_fetch_impl(repository_ctx):
+     commit = repository_ctx.os.environ.get("CRUBIT_LLVM_COMMIT") or repository_ctx.attr.commit
+ 
+-    gcs_archive = "llvm-project.tar.zst"
+-    gcs_res = repository_ctx.download(
+-        url = _GCS_LLVM_URL.format(commit = commit),
+-        output = gcs_archive,
+-        allow_fail = True,
+-    )
+-    if gcs_res.success:
+-        repository_ctx.extract(
+-            archive = gcs_archive,
+-            stripPrefix = "llvm-project-" + commit,
+-        )
+-        repository_ctx.delete(gcs_archive)
+-    else:
++    if repository_ctx.attr.include_libcxx_headers:
+         repository_ctx.download_and_extract(
+             url = _GITHUB_LLVM_URL.format(commit = commit),
+             stripPrefix = "llvm-project-" + commit,
+         )
++    else:
++        gcs_archive = "llvm-project.tar.zst"
++        gcs_res = repository_ctx.download(
++            url = _GCS_LLVM_URL.format(commit = commit),
++            output = gcs_archive,
++            allow_fail = True,
++        )
++        if gcs_res.success:
++            repository_ctx.extract(
++                archive = gcs_archive,
++                stripPrefix = "llvm-project-" + commit,
++            )
++            repository_ctx.delete(gcs_archive)
++        else:
++            repository_ctx.download_and_extract(
++                url = _GITHUB_LLVM_URL.format(commit = commit),
++                stripPrefix = "llvm-project-" + commit,
++            )
+ 
++    _materialize_libcxx_headers(repository_ctx)
++    _prune_llvm_source(repository_ctx)
+     _patch_overlay(repository_ctx)
+     _disable_llvm_optional_third_party_deps(repository_ctx)
+ 
+-    # Extract the LLVM commit date (YYYYmmDD UTC) from the archive's mtime (or Gitiles fallback).
+-    python = repository_ctx.which("python3")
+-    if not python:
+-        python = repository_ctx.which("python")
+-    if not python:
+-        fail("Neither python3 nor python found in PATH")
+-
+-    script = repository_ctx.path(repository_ctx.attr._get_llvm_commit_date)
+-    res = repository_ctx.execute([python, str(script), commit])
+-    if res.return_code != 0:
+-        fail("Failed to get LLVM commit date for commit %s: %s" % (commit, res.stderr))
+-    dev_date = res.stdout.strip()
++    # Use an explicitly provided dev date if available (avoids requiring python3 on the host).
++    dev_date = repository_ctx.os.environ.get("CRUBIT_LLVM_DEV_DATE") or repository_ctx.attr.dev_date
++    if not dev_date:
++        # Extract the LLVM commit date (YYYYmmDD UTC) from the archive's mtime (or Gitiles fallback).
++        python = repository_ctx.which("python3")
++        if not python:
++            python = repository_ctx.which("python")
++        if not python:
++            fail("Neither python3 nor python found in PATH; set llvm_dev_date or CRUBIT_LLVM_DEV_DATE")
++
++        script = repository_ctx.path(repository_ctx.attr._get_llvm_commit_date)
++        res = repository_ctx.execute([python, str(script), commit])
++        if res.return_code != 0:
++            fail("Failed to get LLVM commit date for commit %s: %s" % (commit, res.stderr))
++        dev_date = res.stdout.strip()
+ 
+-    # Create a `BUILD` to expose the date of the LLVM/Clang commit.
++    # Create a `BUILD` to expose the date of the LLVM/Clang commit and materialized libc++ headers.
+     repository_ctx.file("BUILD.bazel", """load("@rules_cc//cc:cc_library.bzl", "cc_library")
+ 
+ cc_library(
+@@ -145,12 +275,20 @@
+     defines = ["CRUBIT_LLVM_DEV_DATE={dev_date}"],
+     visibility = ["//visibility:public"],
+ )
++
++filegroup(
++    name = "stl_headers",
++    srcs = glob(["libcxx_stl/include/c++/v1/**"], allow_empty = True),
++    visibility = ["//visibility:public"],
++)
+ """.format(dev_date = dev_date))
+ 
+ llvm_source_fetch = repository_rule(
+     implementation = _llvm_source_fetch_impl,
+     attrs = {
+         "commit": attr.string(mandatory = True),
++        "dev_date": attr.string(default = ""),
++        "include_libcxx_headers": attr.bool(default = False),
+         "_get_llvm_commit_date": attr.label(
+             default = Label("//cargo/build:get_llvm_commit_date.py"),
+             allow_single_file = True,
+diff --git a/common/BUILD b/common/BUILD
+--- a/common/BUILD
++++ b/common/BUILD
+@@ -185,7 +185,6 @@
+     name = "external_binaries",
+     srcs = ["external_binaries.rs"],
+     data = [
+-        "@llvm_toolchain//:clang-format",
+         "@rules_rust//rust/toolchain:current_rust_toolchain",
+     ],
+     edition = "2024",
+diff --git a/common/bazel_support/BUILD b/common/bazel_support/BUILD
+--- a/common/bazel_support/BUILD
++++ b/common/bazel_support/BUILD
+@@ -99,13 +99,19 @@
+     },
+ )
+ 
++label_flag(
++    name = "stl_headers",
++    build_setting_default = "@llvm-raw//:stl_headers",
++    visibility = ["//visibility:public"],
++)
++
+ rs_bindings_from_cc_toolchain(
+     name = "rs_bindings_from_cc_on_demand_impl",
+     binary = "//rs_bindings_from_cc:rs_bindings_from_cc",
+     builtin_headers = [
+         "@llvm-project//clang:builtin_headers_gen",
+     ],
+-    stl_headers = ["@llvm_toolchain//:include"],
++    stl_headers = [":stl_headers"],
+ )
+ 
+ rs_bindings_from_cc_toolchain(
+diff --git a/rs_bindings_from_cc/bazel_support/compile_cc.bzl b/rs_bindings_from_cc/bazel_support/compile_cc.bzl
+--- a/rs_bindings_from_cc/bazel_support/compile_cc.bzl
++++ b/rs_bindings_from_cc/bazel_support/compile_cc.bzl
+@@ -18,7 +18,9 @@
+         src,
+         cc_infos,
+         extra_cc_compilation_action_inputs,
+-        extra_hdrs = []):
++        extra_hdrs = [],
++        extra_cc_copts = [],
++        private_cc_compilation_context = None):
+     """Compiles a C++ source file.
+ 
+     Args:
+@@ -55,6 +57,13 @@
+ 
+     if "linux" in cc_toolchain.target_gnu_system_name:
+         user_copts.extend(["-ffunction-sections", "-fdata-sections"])
++    if ctx.label.workspace_name:
++        user_copts.extend(["-iquote", "."])
++    user_copts.extend(extra_cc_copts)
++
++    compile_contexts = [cc_info.compilation_context]
++    if private_cc_compilation_context != None:
++        compile_contexts.append(private_cc_compilation_context)
+ 
+     (compilation_context, compilation_outputs) = cc_common.compile(
+         name = src.basename,
+@@ -66,7 +75,7 @@
+         additional_inputs = extra_cc_compilation_action_inputs,
+         user_compile_flags = user_copts,
+         local_defines = local_defines,
+-        compilation_contexts = [cc_info.compilation_context],
++        compilation_contexts = compile_contexts,
+     )
+ 
+     # We need to allow "backwards" dependencies from the impl library onto Rust-generated thunk
+@@ -98,7 +107,7 @@
+     # non-exported deps. Don't re-export `cc_infos` here: the caller decides which module maps
+     # dependents may use (see `RustBindingsFromCcInfo.cc_info`).
+     cc_info = CcInfo(
+-        compilation_context = compilation_context,
++        compilation_context = cc_info.compilation_context if private_cc_compilation_context != None else compilation_context,
+         linking_context = linking_context,
+         debug_context = debug_context,
+     )
+diff --git a/rs_bindings_from_cc/bazel_support/generate_bindings.bzl b/rs_bindings_from_cc/bazel_support/generate_bindings.bzl
+--- a/rs_bindings_from_cc/bazel_support/generate_bindings.bzl
++++ b/rs_bindings_from_cc/bazel_support/generate_bindings.bzl
+@@ -61,6 +61,19 @@
+         return []
+     return ["--extra_cpp_srcs=" + ",".join([x.path for x in extra_cpp_srcs])]
+ 
++def get_stl_libcxx_dirs(stl_headers):
++    """Returns sorted unique `.../c++/v1` directories from `stl_headers`."""
++    dirs = []
++    seen = {}
++    for hdr in stl_headers:
++        idx = hdr.path.find("/c++/v1/")
++        if idx != -1:
++            d = hdr.path[:idx + len("/c++/v1")]
++            if d not in seen:
++                seen[d] = True
++                dirs.append(d)
++    return sorted(dirs, key = len)
++
+ def generate_bindings(
+         ctx,
+         attr,
+@@ -123,12 +136,6 @@
+         cc_output.path,
+         "--crubit_support_path_format",
+         "\"support/{header}\"",
+-        "--clang_format_exe_path",
+-        ctx.file._clang_format.path,
+-        "--rustfmt_exe_path",
+-        ctx.file._rustfmt.path,
+-        "--rustfmt_config_path",
+-        ctx.file._rustfmt_cfg.path,
+     ]
+ 
+     if ctx.attr._lazy_import_alien_decls[BuildSettingInfo].value:
+@@ -169,8 +176,22 @@
+     # Order any overrides *after* defaults set above.
+     rs_bindings_from_cc_flags += extra_rs_bindings_from_cc_cli_flags
+ 
++    stl_libcxx_dirs = get_stl_libcxx_dirs(toolchain.rs_bindings_from_cc_toolchain_info.stl_headers)
++    use_stl_libcxx_override = bool(stl_libcxx_dirs) and not any([
++        d in cc_toolchain.built_in_include_directories
++        for d in stl_libcxx_dirs
++    ])
++    if use_stl_libcxx_override:
++        direct_system_includes = stl_libcxx_dirs + [
++            d
++            for d in cc_toolchain.built_in_include_directories
++            if "/c++/" not in d and "/lib/gcc/" not in d
++        ]
++    else:
++        direct_system_includes = cc_toolchain.built_in_include_directories
++
+     system_include_directories = depset(
+-        direct = cc_toolchain.built_in_include_directories,
++        direct = direct_system_includes,
+         transitive = [compilation_context.system_includes],
+     )
+ 
+@@ -241,26 +262,45 @@
+     args.add("--driver_path=" + cc_toolchain.compiler_executable)
+     args.add_all(target_args, before_each = "--target_to_arg")
+     args.add_all(rs_bindings_from_cc_flags + _get_hdrs_command_line(public_hdrs) + _get_extra_rs_srcs_command_line(extra_rs_srcs) + _get_unstable_rust_features_command_line(unstable_rust_features) + _get_extra_cpp_srcs_command_line(extra_cpp_srcs))
+-    args.add("--")
+-    args.add_all(cc_common.get_memory_inefficient_command_line(
++    cc_cmd_line = cc_common.get_memory_inefficient_command_line(
+         feature_configuration = feature_configuration,
+         action_name = ACTION_NAMES.cpp_compile,
+         variables = variables,
+-    ))
++    )
++    if use_stl_libcxx_override:
++        filtered_cmd_line = ["-nostdinc++"]
++        for d in stl_libcxx_dirs:
++            filtered_cmd_line.extend(["-isystem", d])
++        skip_next = False
++        for i, flag in enumerate(cc_cmd_line):
++            if skip_next:
++                skip_next = False
++                continue
++            if flag == "-nostdinc++":
++                continue
++            if flag == "-isystem" and i + 1 < len(cc_cmd_line):
++                nxt = cc_cmd_line[i + 1]
++                if nxt in stl_libcxx_dirs or "/c++/" in nxt or "/lib/gcc/" in nxt:
++                    skip_next = True
++                    continue
++            elif flag.startswith("-isystem"):
++                val = flag[len("-isystem"):]
++                if val in stl_libcxx_dirs or "/c++/" in val or "/lib/gcc/" in val:
++                    continue
++            filtered_cmd_line.append(flag)
++        cc_cmd_line = filtered_cmd_line
++    args.add("--")
++    args.add_all(cc_cmd_line)
+     ctx.actions.run(
+         outputs = [x for x in [cc_output, rs_output, error_report_output] if x != None],
+         inputs = depset(
+-            direct = ctx.files._rustfmt_cfg + extra_cpp_srcs + public_hdrs,
++            direct = extra_cpp_srcs + public_hdrs,
+             transitive = [
+                 action_inputs,
+                 compilation_context.headers,
+                 cc_toolchain.all_files,
+             ],
+         ),
+-        tools = [
+-            ctx.attr._clang_format[DefaultInfo].files_to_run,
+-            ctx.attr._rustfmt[DefaultInfo].files_to_run,
+-        ],
+         executable = rs_bindings_from_cc_tool,
+         arguments = [args],
+         mnemonic = "RustBindingsFromCc",
+diff --git a/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_aspect.bzl b/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_aspect.bzl
+--- a/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_aspect.bzl
++++ b/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_aspect.bzl
+@@ -720,6 +720,8 @@
+ _DISABLED_HINT_LABEL = Label("//features:disabled")
+ 
+ def _is_external_absl(label):
++    if label.package == "absl/strings" and label.name == "string_view":
++        return False
+     return label.repo_name.startswith("abseil-cpp") or label.repo_name == "com_google_absl"
+ 
+ def _attr_predicate(ctx):
+@@ -752,8 +754,11 @@
+ 
+ rust_bindings_from_cc_aspect = aspect(
+     implementation = _rust_bindings_from_cc_aspect_impl,
+-    propagation_predicate = _propagation_predicate,
+-    attr_aspects = _attr_predicate,
++    attr_aspects = [
++        "deps",
++        "implicit_cc_deps",
++        "implicit_rust_deps",
++    ],
+     required_aspect_providers = [CcInfo],
+     attrs = bindings_attrs | {
+         "_std": attr.label(
+diff --git a/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_binary.bzl b/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_binary.bzl
+--- a/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_binary.bzl
++++ b/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_binary.bzl
+@@ -24,9 +24,7 @@
+             runfiles = ctx.runfiles(
+                 files = [
+                     ctx.file.binary,
+-                    ctx.executable._clang_format,
+-                    ctx.executable._rustfmt,
+-                ] + ctx.files._rustfmt_cfg,
++                ],
+             ),
+         ),
+     ]
+@@ -40,22 +38,6 @@
+             doc = ("Executable StandaloneClangTool binary that generates Rust bindings from " +
+                    "C++ code."),
+         ),
+-        "_clang_format": attr.label(
+-            default = Label("@llvm_toolchain//:clang-format"),
+-            executable = True,
+-            allow_single_file = True,
+-            cfg = "exec",
+-        ),
+-        "_rustfmt": attr.label(
+-            default = Label("@rules_rust//tools/upstream_wrapper:rustfmt"),
+-            executable = True,
+-            allow_single_file = True,
+-            cfg = "exec",
+-        ),
+-        "_rustfmt_cfg": attr.label(
+-            default = Label("//:rustfmt.toml"),
+-            allow_single_file = True,
+-        ),
+     },
+     executable = True,
+     implementation = _rust_bindings_from_cc_binary_impl,
+diff --git a/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_utils.bzl b/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_utils.bzl
+--- a/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_utils.bzl
++++ b/rs_bindings_from_cc/bazel_support/rust_bindings_from_cc_utils.bzl
+@@ -29,6 +29,7 @@
+     "//rs_bindings_from_cc/bazel_support:generate_bindings.bzl",
+     "escape_cpp_target_name",
+     "generate_bindings",
++    "get_stl_libcxx_dirs",
+ )
+ load(
+     "//rs_bindings_from_cc/bazel_support:providers.bzl",
+@@ -181,7 +182,8 @@
+         extra_hdrs = [],
+         compile_textually = False,
+         exported_cc_infos = [],
+-        support_cc_infos = []):
++        support_cc_infos = [],
++        stl_headers_for_cc_compile = []):
+     """Runs the bindings generator.
+ 
+     Args:
+@@ -370,11 +372,31 @@
+     compile_textually = (
+         compile_textually or extra_cpp_srcs or _has_fno_modules(ctx, attr, per_file_copts)
+     )
++    extra_cc_copts = []
++    private_cc_compilation_context = None
++    extra_unsupported_cc_features = []
++    if (
++        stl_headers_for_cc_compile and
++        cc_toolchain.toolchain_id.startswith("docker-") and
++        not any([f in ctx.features for f in ("msan", "tsan", "libstdc++")])
++    ):
++        stl_libcxx_dirs = get_stl_libcxx_dirs(stl_headers_for_cc_compile)
++        if stl_libcxx_dirs and not any([
++            d in cc_toolchain.built_in_include_directories
++            for d in stl_libcxx_dirs
++        ]):
++            extra_unsupported_cc_features.append("default_compile_flags")
++            extra_cc_copts.append("-nostdinc++")
++            private_cc_compilation_context = cc_common.create_compilation_context(
++                headers = depset(stl_headers_for_cc_compile),
++                system_includes = depset(stl_libcxx_dirs),
++            )
++
+     feature_configuration_for_cc_compile = cc_common.configure_features(
+         ctx = ctx,
+         cc_toolchain = cc_toolchain,
+         requested_features = ctx.features,
+-        unsupported_features = ctx.disabled_features + (
++        unsupported_features = ctx.disabled_features + extra_unsupported_cc_features + (
+             ["module_maps"] if compile_textually else ["header_modules"]
+         ),
+     )
+@@ -392,6 +414,8 @@
+         deps_for_cc_file,
+         extra_cc_compilation_action_inputs,
+         extra_hdrs = extra_hdrs,
++        extra_cc_copts = extra_cc_copts,
++        private_cc_compilation_context = private_cc_compilation_context,
+     )
+ 
+     # Compile the "_rust_api.rs" file together with extra_rs_srcs.
+@@ -506,18 +530,6 @@
+         doc = "Dependencies that are needed to compile the generated .cc and .rs file.",
+         default = Label("//rs_bindings_from_cc/bazel_support:deps_for_bindings"),
+     ),
+-    "_clang_format": attr.label(
+-        default = Label("@llvm_toolchain//:clang-format"),
+-        executable = True,
+-        allow_single_file = True,
+-        cfg = "exec",
+-    ),
+-    "_rustfmt": attr.label(
+-        default = Label("@rules_rust//tools/upstream_wrapper:rustfmt"),
+-        executable = True,
+-        allow_single_file = True,
+-        cfg = "exec",
+-    ),
+     "_rustfmt_cfg": attr.label(
+         default = Label("//:rustfmt.toml"),
+         allow_single_file = True,
+diff --git a/rs_bindings_from_cc/bazel_support/toolchain_headers.bzl b/rs_bindings_from_cc/bazel_support/toolchain_headers.bzl
+--- a/rs_bindings_from_cc/bazel_support/toolchain_headers.bzl
++++ b/rs_bindings_from_cc/bazel_support/toolchain_headers.bzl
+@@ -158,6 +158,7 @@
+         # The Crubit toolchain's `stl_headers` may come from a different crosstool flavor than the
+         # active C++ toolchain's module map, so don't use module maps for this compile.
+         compile_textually = True,
++        stl_headers_for_cc_compile = toolchain.stl_headers,
+     )
+     bindings_providers = list(bindings_providers)
+     for p in list(bindings_providers):
+diff --git a/support/rs_std/BUILD b/support/rs_std/BUILD
+--- a/support/rs_std/BUILD
++++ b/support/rs_std/BUILD
+@@ -624,6 +624,5 @@
+ label_flag(
+     name = "stdlib",
+     build_setting_default = ":default_stdlib",
+-    scope = "target",
+     visibility = ["//visibility:public"],
+ )

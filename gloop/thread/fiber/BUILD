@@ -126,6 +126,7 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/time:clock_interface",
+        "@rules_crubit//support:annotations",
     ],
 )
 
@@ -190,6 +191,7 @@ cc_library(
         "pthread-domain.h",
         "sleep.h",
     ],
+    aspect_hints = ["@rules_crubit//features:supported"],
     visibility = ["//visibility:public"],
     deps = [
         ":arrival-order-scheduler",
@@ -238,6 +240,7 @@ cc_library(
         "@abseil-cpp//absl/synchronization:kernel_timeout_internal",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/time:clock_interface",
+        "@rules_crubit//support:annotations",
     ],
 )
 

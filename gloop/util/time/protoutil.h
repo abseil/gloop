@@ -33,6 +33,7 @@
 #include "absl/time/time.h"
 #include "google/protobuf/duration.pb.h"
 #include "google/protobuf/timestamp.pb.h"
+#include "support/annotations.h"
 
 namespace util_time {
 
@@ -56,6 +57,7 @@ absl::Status EncodeGoogleApiProto(absl::Duration d,
 // Decodes the given protobuf and returns an absl::Duration, or returns an error
 // status if the argument is invalid according to
 // http://<path>
+CRUBIT_RUST_NAME("DecodeGoogleApiDuration")
 absl::StatusOr<absl::Duration> DecodeGoogleApiProto(
     const google::protobuf::Duration& proto);
 
@@ -110,6 +112,7 @@ absl::Status EncodeGoogleApiProto(absl::Time t,
 // Decodes the given protobuf and returns an absl::Time, or returns an error
 // status if the argument is invalid according to
 // http://<path>
+CRUBIT_RUST_NAME("DecodeGoogleApiTimestamp")
 absl::StatusOr<absl::Time> DecodeGoogleApiProto(
     const google::protobuf::Timestamp& proto);
 

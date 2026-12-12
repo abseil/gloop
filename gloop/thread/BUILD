@@ -250,6 +250,7 @@ cc_library(
             "watchdog.h",
         ],
     }),
+    aspect_hints = ["@rules_crubit//features:supported"],
     linkopts = select({
         "//conditions:default": ["-ldl"],
     }),
@@ -317,6 +318,7 @@ cc_library(
         "@abseil-cpp//absl/time:clock_interface",
         "@abseil-cpp//absl/types:span",
         "@googletest//:gtest_prod",
+        "@rules_crubit//support:annotations",
         "@tcmalloc//tcmalloc:malloc_extension",
     ] + select({
         "//conditions:default": POSIX_PORT_DEPS + [

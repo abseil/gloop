@@ -33,15 +33,21 @@
 #include "absl/base/macros.h"
 #include "absl/strings/cord.h"
 #include "absl/strings/string_view.h"
+#include "support/annotations.h"
 
 // This is a portable, high-quality hash function that will never change.
 // However, it is not suitable for cryptography.  It never returns 0 or 1.
+CRUBIT_MUST_BIND
+CRUBIT_PUB_CRATE
+CRUBIT_RUST_NAME("fingerprint2011_ffi")
 uint64_t Fingerprint2011(absl::string_view sv);
+CRUBIT_DO_NOT_BIND
 ABSL_DEPRECATE_AND_INLINE()
 inline uint64_t Fingerprint2011(const char* s, size_t len) {
   return Fingerprint2011(absl::string_view(s, len));
 }
 
+CRUBIT_DO_NOT_BIND
 uint64_t Fingerprint2011(const absl::Cord& s);
 
 // This hashes two 64-bit fingerprints into one.  It assumes that each
@@ -60,6 +66,9 @@ uint64_t Fingerprint2011(const absl::Cord& s);
 // from the fingerprints of substrings of str.  One shouldn't expect
 // FingerprintCat2011(Fingerprint2011(x), Fingerprint2011(y)) to indicate
 // anything about Fingerprint2011(StrCat(x, y)).
+CRUBIT_MUST_BIND
+CRUBIT_PUB_CRATE
+CRUBIT_RUST_NAME("fingerprint_cat_2011_ffi")
 uint64_t FingerprintCat2011(uint64_t fp1, uint64_t fp2);
 
 #endif  // THIRD_PARTY_GLOOP_UTIL_HASH_FINGERPRINT2011_H_
