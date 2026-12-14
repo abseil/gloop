@@ -35,15 +35,14 @@
 #define THIRD_PARTY_GLOOP_UTIL_ARRAY_ARRAY2D_H_
 
 #include <assert.h>
-#include <stddef.h>
 #include <string.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <type_traits>
+#include <utility>
 
 #include "absl/log/check.h"
-#include "absl/log/log.h"
 #include "gloop/util/array/array_common.h"  // IWYU pragma: export
 
 template <typename T>
@@ -86,11 +85,6 @@ class Array2D {
 
   // Fills the array with a value.
   void Fill(T value) { std::fill_n(data_, num_elements_, value); }
-
-  // If we are in SHARE_WITH_FOREIGN_INSTANCE mode,
-  // the caller can choose to re-map the 2D array to some other buffer.
-  // No other Array2Ds must depend on us for this to be possible.
-  void RemapToNewBuffer(T* buffer);
 
   // Reallocates this Array2D to have height h and width w. The
   // existing contents of the array are discarded. Behaves nicely
@@ -225,7 +219,7 @@ Array2D<T>::Array2D(InstantiationMode inst_mode, Array2D<T>* leader) {
     default:
       // Yes, yes, only in debug mode, otherwise it's too
       // much code bloat for an instantiation
-      DLOG(FATAL) << "Unknown instantiation mode";
+      DCHECK(false) << "Unknown instantiation mode";
       return;
   }
 }
@@ -314,21 +308,6 @@ void Array2D<T>::Reset() {
   number_of_followers_ = 0;
   compatible_leader_ = false;
   leader_ = nullptr;
-}
-
-template <typename T>
-void Array2D<T>::RemapToNewBuffer(T* new_buffer) {
-  DCHECK(!owns_data_) << " You can't orphan this array's data!";
-  DCHECK(!compatible_leader_) << " You cannot remap a buffer that belongs "
-                                 "to an Array2D";
-  // Don't allow arrays having dependents to suddenly change their
-  // addresses as this is a source of leaks and hard-to-trace bugs.
-  DCHECK_EQ(number_of_followers_, 0) << "You have arrays dependent on "
-                                        "this Array2D!";
-
-  data_ = new_buffer;
-
-  RecalculateLUT(height_, width_);
 }
 
 template <typename T>

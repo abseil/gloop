@@ -183,40 +183,6 @@ void TestForeignShareArray2D(int32_t h, int32_t w) {
       EXPECT_EQ(single_d_buffer[ctr], static_cast<T>(ctr));
     }
   }
-
-  // Create a new buffer
-  auto another_buffer = gtl::MakeUniqueArrayForOverwrite<T>(h * w);
-
-  ctr = 0;
-
-  // Fill it with different numbers
-  for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x, ++ctr) {
-      another_buffer[ctr] = static_cast<T>(ctr * 2);
-    }
-  }
-
-  // Remap the array to the new buffer
-  a.RemapToNewBuffer(another_buffer.data());
-
-  ctr = 0;
-
-  // Check to see that the numbers are correct
-  for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x, ++ctr) {
-      EXPECT_EQ(a(y, x), static_cast<T>(ctr * 2));
-    }
-  }
-
-  ctr = 0;
-
-  // Check to see that the other buffer's numbers
-  // are still in tact
-  for (int y = 0; y < h; ++y) {
-    for (int x = 0; x < w; ++x, ++ctr) {
-      EXPECT_EQ(single_d_buffer[ctr], static_cast<T>(ctr));
-    }
-  }
 }
 
 // Test a reallocated array has the right size and we can read and

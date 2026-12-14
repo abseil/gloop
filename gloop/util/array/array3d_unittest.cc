@@ -212,46 +212,6 @@ void TestForeignShareArray3D(int32_t n1, int32_t n2, int32_t n3) {
       }
     }
   }
-
-  // Create a new buffer
-  auto another_buffer = gtl::MakeUniqueArrayForOverwrite<T>(n1 * n2 * n3);
-
-  ctr = 0;
-
-  // Fill it with different numbers
-  for (int x = 0; x < n1; ++x) {
-    for (int y = 0; y < n2; ++y) {
-      for (int z = 0; z < n3; ++z, ++ctr) {
-        another_buffer[ctr] = static_cast<T>(ctr * 2);
-      }
-    }
-  }
-
-  // Remap the array to the new buffer
-  a.RemapToNewBuffer(another_buffer.data());
-
-  ctr = 0;
-
-  // Check to see that the numbers are correct
-  for (int x = 0; x < n1; ++x) {
-    for (int y = 0; y < n2; ++y) {
-      for (int z = 0; z < n3; ++z, ++ctr) {
-        EXPECT_EQ(a(x, y, z), static_cast<T>(ctr * 2));
-      }
-    }
-  }
-
-  ctr = 0;
-
-  // Check to see that the other buffer's numbers
-  // are still intact
-  for (int x = 0; x < n1; ++x) {
-    for (int y = 0; y < n2; ++y) {
-      for (int z = 0; z < n3; ++z, ++ctr) {
-        EXPECT_EQ(single_d_buffer[ctr], static_cast<T>(ctr));
-      }
-    }
-  }
 }
 
 // Tests an Array3D object can be copied.

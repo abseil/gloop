@@ -15,10 +15,11 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
-# No default_hdrs_check yet
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -27,7 +28,6 @@ cc_library(
     deps = [
         ":array_common",
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
     ],
 )
@@ -52,7 +52,6 @@ cc_library(
     deps = [
         ":array_common",
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
     ],
 )
