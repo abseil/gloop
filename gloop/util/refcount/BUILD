@@ -35,7 +35,6 @@ cc_library(
     name = "blocking_refcount",
     srcs = ["blocking_refcount.cc"],
     hdrs = ["blocking_refcount.h"],
-    hdrs_check = "strict",
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
@@ -43,6 +42,7 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
     ],
+    implementation_deps = ["@abseil-cpp//absl/time"],
 )
 
 cc_test(
@@ -87,6 +87,38 @@ cc_test(
 )
 
 cc_library(
+    name = "reference_counted",
+    srcs = ["reference_counted.cc"],
+    hdrs = ["reference_counted.h"],
+    deps = [
+        ":reftracker",
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base:dynamic_annotations",
+        "@abseil-cpp//absl/base:nullability",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:str_format",
+    ],
+)
+
+cc_test(
+    name = "reference_counted_test",
+    size = "small",
+    srcs = ["reference_counted_test.cc"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":reference_counted",
+        ":test_common",
+        "//gloop:gloop_test_main",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:str_format",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "reffed_ptr",
     hdrs = ["reffed_ptr.h"],
     deps = [
@@ -116,6 +148,22 @@ cc_test(
 )
 
 cc_library(
+    name = "reftracker",
+    srcs = ["reftracker.cc"],
+    hdrs = ["reftracker.h"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/synchronization",
+    ],
+    implementation_deps = [
+        "//gloop/base:examine_stack",
+        "@abseil-cpp//absl/debugging:stacktrace",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:str_format",
+    ],
+)
+
+cc_library(
     name = "test_common",
     testonly = 1,
     hdrs = ["test_common.h"],
@@ -127,49 +175,5 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest_for_library",
-    ],
-)
-
-cc_library(
-    name = "reference_counted",
-    srcs = ["reference_counted.cc"],
-    hdrs = ["reference_counted.h"],
-    deps = [
-        ":reftracker",
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:dynamic_annotations",
-        "@abseil-cpp//absl/base:nullability",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/strings:str_format",
-    ],
-)
-
-cc_library(
-    name = "reftracker",
-    srcs = ["reftracker.cc"],
-    hdrs = ["reftracker.h"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop/base:examine_stack",
-        "@abseil-cpp//absl/debugging:stacktrace",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/synchronization",
-    ],
-)
-
-cc_test(
-    name = "reference_counted_test",
-    size = "small",
-    srcs = ["reference_counted_test.cc"],
-    visibility = ["//visibility:private"],
-    deps = [
-        ":reference_counted",
-        ":test_common",
-        "//gloop:gloop_test_main",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:str_format",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
     ],
 )
