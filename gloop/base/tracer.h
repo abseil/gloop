@@ -322,20 +322,31 @@ class ChildSampler {
 // adding annotations without perturbing the Tracer's natural lifetime.
 //
 // To use this interface, create a subclass of TracerNotification and override
-// the TakeOwnershipBeforeDestroy method. The notification object should
-// generally be a stateless singleton.
+// the TakeOwnershipBeforeDestroy method. Each TracerNotification instance
+// monotonically claims a slot from a fixed global table (up to
+// Tracer::kMaxNotifications slots) on construction. Slots are never recycled in
+// production, which prevents slot-reuse ABA races with still-live Tracers.
+//
+// Lifetime requirement: in production, TracerNotification instances must always
+// be global, process-lifetime singletons (for example, via
+// absl::NoDestructor<MyNotification>) and must never be destroyed while any
+// Tracer or signal handler may still reference or invoke them. Tests that
+// construct temporary TracerNotification instances must guarantee no live
+// Tracers or concurrent NotifyBeforeDestroy/UnrefSlow calls can access them on
+// destruction, and may call Tracer::ResetNotificationsForTesting() afterward to
+// rewind trailing freed slots.
 //
 // Usage:
 //   class CustomNotification : public TracerNotification {
 //    public:
-//     bool TakeOwnershipBeforeDestroy(base::Tracer* tracer) override {
-//       // Do something with the tracer. Return true if this Tracer was
-//       // revived.
+//     void TakeOwnershipBeforeDestroy(base::Tracer* tracer) override {
+//       // Optionally take ownership (e.g. via WrappedTracer) to delay
+//       // destruction.
 //     }
 //   };
 //   base::Tracer* tracer = TraceContext::Current()->tracer();
 //   CustomNotification* g_notification = GetGlobalNotification();
-//   tracer->NotifyBeforeDestroy(&g_notification,
+//   tracer->NotifyBeforeDestroy(g_notification,
 //                               TracerNotificationAccess::Get());
 //
 // A TracerNotification may be registered on any Tracer, but only Tracers which
@@ -347,17 +358,43 @@ class ChildSampler {
 // For more details, see <link>.
 class TracerNotification {
  public:
-  virtual ~TracerNotification() = default;
+  TracerNotification();
+  virtual ~TracerNotification();
 
-  // Called when the Tracer's ref count first reaches zero. For a ref-counted
-  // Tracer, TakeOwnershipBeforeDestroy may increment the ref count to take
-  // ownership of the Tracer, thus interrupting the destruction process and
-  // delaying it for a future time. The notification object does not own the
-  // Tracer, so it should not be deleted in this method.
+  TracerNotification(const TracerNotification&) = delete;
+  TracerNotification& operator=(const TracerNotification&) = delete;
+  TracerNotification(TracerNotification&&) = delete;
+  TracerNotification& operator=(TracerNotification&&) = delete;
+
+  // Called when the Tracer's ref count reaches zero (before OnRefCountZero()).
   //
-  // Returns true if the Tracer was revived and should not be destroyed.
-  [[nodiscard]] virtual bool TakeOwnershipBeforeDestroy(
-      base::Tracer* tracer) = 0;
+  // Contract:
+  //   - Destruction is delayed if and only if at least one callback acquires a
+  //     reference to `tracer` (e.g., via WrappedTracer) that outlives the
+  //     notification pass. The notification does not own `tracer` unless it
+  //     explicitly takes a reference, and must not delete `tracer` directly.
+  //   - While callbacks execute, Tracer::UnrefSlow() holds a temporary guard
+  //     reference (so `tracer->RefCountForTesting() >= 1`). Creating and
+  //     destroying a temporary WrappedTracer inside a callback therefore does
+  //     not recursively re-enter UnrefSlow(), and handing a WrappedTracer to
+  //     another thread that immediately releases it cannot destroy `tracer`
+  //     before remaining callbacks finish.
+  //   - If a callback registers another notification via NotifyBeforeDestroy()
+  //     without keeping `tracer` alive, that notification runs before
+  //     OnRefCountZero(). Callbacks must not unconditionally re-register
+  //     themselves without reviving `tracer`, which would loop indefinitely.
+  virtual void TakeOwnershipBeforeDestroy(base::Tracer* tracer) = 0;
+
+ private:
+  friend class Tracer;
+
+  static constexpr int kInvalidSlot = -1;
+
+  uint64_t slot_bit() const {
+    return slot_index_ >= 0 ? (uint64_t{1} << slot_index_) : 0;
+  }
+
+  int slot_index_ = kInvalidSlot;
 };
 
 // Tracer is an interface that programmers can use to annotate the current
@@ -615,12 +652,11 @@ class Tracer {
                                      bool skip_unowned_sources) const = 0;
 
   // Invokes `TraceEntrySource::Emit(sink)` for each attached TraceEntrySource
-  // yielding the source annotations in unspecified order. Unowed sources (i.e.,
-  // those that have not been `Detach`ed with save_clone=true) will be skipped
-  // if the tracer is no longer alive (i.e., `IsAlive() == false`)
+  // yielding the source annotations in unspecified order. Unowned sources
+  // (i.e., those that have not been `Detach`ed with save_clone=true) will be
+  // skipped when `ShouldSkipUnownedSources()` is true.
   void EmitTraceEntrySources(TraceEntrySink* sink) const {
-    const bool skip_unowned_sources = !IsAlive();
-    EmitTraceEntrySources(sink, skip_unowned_sources);
+    EmitTraceEntrySources(sink, ShouldSkipUnownedSources());
   }
 
   // The name is used to identify this Tracer for trace logging.  The
@@ -731,6 +767,15 @@ class Tracer {
   // Returns true if this tracer is started and still alive.  It may
   // have a stop time although the tracer is still active.
   bool IsAlive() const { return has_start_time() && !has_unref_time(); }
+
+  // Returns true when unowned TraceEntrySource pointers must be skipped
+  // because the tracer is no longer alive or has already entered teardown
+  // notifications after its final application reference was released (e.g.,
+  // when revived by a TracerNotification via WrappedTracer).
+  bool ShouldSkipUnownedSources() const {
+    return !IsAlive() || (notification_mask_.load(std::memory_order_acquire) &
+                          kGlobalNotificationsInvokedBit) != 0;
+  }
 
   // If the Tracer does not have a stop time, returns the time elapsed
   // since this trace started.  If it does have a stop time, returns
@@ -860,6 +905,12 @@ class Tracer {
     return nullptr;
   }
 
+  // Returns the approximate number of heap bytes currently allocated by this
+  // Tracer's annotation buffer without triggering any lazy allocation.
+  // Subclasses that own a TraceBuffer should override this to report its
+  // allocated bytes.
+  virtual size_t TraceBufferAllocatedBytes() const { return 0; }
+
   // Returns the tracer's typed annotation map if present.  The caller should
   // not keep a reference to this object because once the refcount drops to 0,
   // NotifyTraceConsumers() iterates over the TraceBuffer WITHOUT
@@ -936,6 +987,11 @@ class Tracer {
         std::memory_order_relaxed);
   }
 
+  // Maximum number of TracerNotification slots. Bits 62 and 63 of
+  // `notification_mask_` are reserved to disable global notifications per
+  // Tracer and to ensure global notifications run at most once per Tracer.
+  static constexpr size_t kMaxNotifications = 62;
+
   // Registers a notification to be called just before this Tracer's final
   // ref is released by the application.
   //
@@ -943,34 +999,53 @@ class Tracer {
   // Tracer without changing the Tracer's organic lifetime as recorded by
   // start/stop time.
   //
-  // The notification will be called just before the Tracer's final ref is
-  // released by the application. If the Tracer is ref-counted, the notification
-  // may take a reference on this Tracer to prevent it from being destroyed, but
-  // then the owner of the notification is responsible for releasing that
-  // reference, thus allowing the Tracer to report its data to Dapper and be
-  // destroyed.
+  // Multiple distinct notifications may be registered concurrently on the same
+  // Tracer; registering the same notification more than once is idempotent.
+  // Each registered notification will be called when the Tracer's ref count
+  // reaches zero. If any notification takes a reference on this Tracer (via
+  // WrappedTracer), destruction is postponed until all such references are
+  // released.
   //
-  // The Tracer does not own the notification pointer and will not delete it
-  // after it's called. Only a single notification can be registered at a time.
-  // Any subsequent attempts to override an existing notification with a
-  // different one will fail.
+  // Wait-free and async-signal-safe. The Tracer does not own the notification
+  // pointer and will not delete it after it's called.
   //
   // Requirements for callers to check before calling this function:
-  //   - The notification must be a global pointer which never gets deleted.
-  //   - The Tracer must be traced. This feature only works for ref-counted
-  //     Tracers, and all Dapper-traced Tracers are ref-counted.
+  //   - The notification must outlive all Tracers on which it is registered
+  //     (in production, a global pointer which never gets deleted).
+  //   - Only ref-counted Tracers can be revived.
   //
-  // This function returns true if either:
-  //   - if the notification was successfully registered, OR
-  //   - if the existing and new notifications were the same.
-  // Otherwise, this function returns false.
-  //
-  // If this function returns true, then the notification will be called just
-  // before the Tracer is about to be destroyed.
+  // Returns true if the notification was registered (or already registered) on
+  // this Tracer; returns false if `new_notify` is null, this is the global
+  // NoopTracer singleton, or `new_notify` could not claim a notification slot.
   //
   // For more details, see <link>.
   [[nodiscard]] bool NotifyBeforeDestroy(TracerNotification* new_notify,
                                          NotificationAccess);
+
+  // Registers a global notification to be called once when any ref-counted
+  // Tracer (unless its subclass opted out via DisableGlobalNotifications())
+  // first reaches ref count zero. Like NotifyBeforeDestroy(), the notification
+  // must be a global singleton in production (never destroyed while Tracers may
+  // still invoke it). If a notification is registered both globally and on a
+  // specific Tracer, it is invoked once for that Tracer.
+  //
+  // Returns true on success, or false if `new_notify` is null or has no valid
+  // notification slot.
+  [[nodiscard]] static bool RegisterGlobalNotification(
+      TracerNotification* new_notify, NotificationAccess);
+
+  // Unregisters a previously registered global notification for testing.
+  // Callers must ensure no concurrent Tracer teardowns may still be invoking
+  // `notify` before destroying `notify`.
+  static void UnregisterGlobalNotificationForTesting(TracerNotification* notify,
+                                                     NotificationAccess);
+
+  // Rewinds trailing freed notification slots (preserving any still-live
+  // process singletons such as Census) so repeated tests do not exhaust
+  // Tracer::kMaxNotifications. Callers must ensure no live Tracers still hold
+  // bits for destroyed notifications and no concurrent registrations or
+  // teardowns are in flight.
+  static void ResetNotificationsForTesting(NotificationAccess);
 
   // Returns the prod-uid initiator ID for the current process (respecting any
   // active effective user ID override registered via
@@ -1027,6 +1102,16 @@ class Tracer {
 
   // Alternate constructor initializes itself from |tc|.
   explicit Tracer(const TraceContext& tc);
+
+  // Prevents global TracerNotifications registered via
+  // RegisterGlobalNotification() from firing for this Tracer. Intended for
+  // constructors of noop, metadata-only, and stack-allocated test Tracers
+  // (such as NoopTracer, NoopMetadataTracer, and MockTracer) that should never
+  // be revived by global observers.
+  void DisableGlobalNotifications() {
+    notification_mask_.fetch_or(kDisableGlobalNotificationsBit,
+                                std::memory_order_relaxed);
+  }
 
   // Adds a TraceStringFormatter-generated trace entry for 'channel_id'
   // (with an associated timestamp)
@@ -1438,12 +1523,16 @@ class Tracer {
   // Stores the lock contention delay in nanoseconds.
   std::atomic<uint64_t> lock_contention_delay_ns_{0};
 
-  // An optional callback to invoked the first time the Tracer's reference count
-  // drops to zero. This allows an application to capture the Tracer without
-  // disrupting its natural lifetime as recorded in start_time/stop_time.
-  // This should only be used by Census. For more details, see
-  // <link>.
-  std::atomic<TracerNotification*> notification_ = nullptr;
+  static constexpr uint64_t kDisableGlobalNotificationsBit = uint64_t{1} << 62;
+  static constexpr uint64_t kGlobalNotificationsInvokedBit = uint64_t{1} << 63;
+
+  // Bitmask of registered per-Tracer notification slots (bits 0..61), bit 62
+  // disabling global notifications for this Tracer, and bit 63 indicating that
+  // global notifications have already been evaluated for this Tracer. Allows
+  // multiple subsystems to intercept Tracer teardown without disrupting its
+  // natural lifetime as recorded in start_time/stop_time and without increasing
+  // Tracer size.
+  std::atomic<uint64_t> notification_mask_ = 0;
 
   // A struct that encapsulates the reference tracking done when the
   // ENABLE_TRACER_REF_TRACKING macro is defined. Centralizing logic here

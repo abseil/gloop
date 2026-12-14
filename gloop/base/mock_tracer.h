@@ -150,6 +150,9 @@ class MockTracer : public Tracer {
 };
 
 inline MockTracer::MockTracer() {
+  // Stack-allocated MockTracers in unit tests should not be revived by
+  // process-wide global TracerNotifications.
+  DisableGlobalNotifications();
   SetStartTimeNow();
   ON_CALL(*this, name()).WillByDefault(::testing::Return("MockTracer"));
   ON_CALL(*this, ToString()).WillByDefault(::testing::Return("MockTracer"));
