@@ -18,38 +18,17 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
-#include <utility>
 
 #include "absl/base/dynamic_annotations.h"
-#include "absl/flags/flag.h"
 #include "gloop/util/bitmap/bitmap.h"
-#include "gloop/util/random/acmrandom.h"
 #include "gtest/gtest.h"
 
 namespace {
 
 using util::bitmap::internal::BasicBitmap;
-
-// Fills in the bitmap with roughly 'percent_filled' bits randomly set. Returns
-// a pair of count of bits set and the sum of the indices of the set bits.
-template <typename W>
-std::pair<typename BasicBitmap<W>::size_type, int64_t> FillBitMap(
-    int percent_filled, BasicBitmap<W>* bitmap) {
-  ACMRandom rnd(GTEST_FLAG_GET(random_seed));
-  std::pair<typename BasicBitmap<W>::size_type, int64_t> bitmap_info_pair(0, 0);
-  for (size_t index = 0; index < bitmap->bits(); ++index) {
-    if (rnd.Uniform(100) < percent_filled) {
-      bitmap->Set(index, true);
-      ++bitmap_info_pair.first;
-      bitmap_info_pair.second += index;
-    }
-  }
-  return bitmap_info_pair;
-}
 
 template <typename W>
 class BitmapLargeTest : public testing::Test {};

@@ -625,9 +625,6 @@ class BasicBitmap {
       return rv;
     }
 
-    // Lazy initialization of current_, updates bit_position_ to current bit.
-    size_type BitIndex() const;
-
     friend bool operator==(const BitIndexIter& a, const BitIndexIter& b) {
       return a.bit_position_ == b.bit_position_;
     }

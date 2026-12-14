@@ -18,7 +18,6 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-//
 // An InlinedBitVector<NBITS> is a resizable bitvector that provides
 // storage for bitvectors of length <= NBITS inline without requiring
 // any heap allocation.  Typically NBITS is small (e.g., 128) so that
@@ -34,11 +33,8 @@
 #define THIRD_PARTY_GLOOP_UTIL_BITMAP_INLINED_BITVECTOR_H_
 
 #include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <ostream>
 #include <string>
@@ -329,8 +325,7 @@ inline InlinedBitVector<NBITS>::InlinedBitVector(
 }
 
 template <size_t NBITS>
-inline InlinedBitVector<NBITS>&
-InlinedBitVector<NBITS>::InlinedBitVector::operator=(
+inline InlinedBitVector<NBITS>& InlinedBitVector<NBITS>::operator=(
     const InlinedBitVector& other) noexcept {
   if (this != &other) {
     // Potential improvement: resize() zeroes new words, which is unnecessary
