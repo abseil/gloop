@@ -62,6 +62,7 @@ cc_library(
     features = ["-use_header_modules"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/debugging:demangle_rust",
     ],
 )

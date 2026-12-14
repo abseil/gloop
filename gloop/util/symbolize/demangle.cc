@@ -43,11 +43,15 @@
 #include <string>
 #endif
 
+#include "absl/base/attributes.h"
 #include "absl/debugging/internal/demangle_rust.h"
 
 namespace util {
 
-static bool DemangleRustSymbol(const char* mangled, std::string* out) {
+// Not inlined, so that demangling non-Rust symbols doesn't reserve stack space
+// for `buf` in DemangleToString(). That matters on small (e.g. fiber) stacks.
+ABSL_ATTRIBUTE_NOINLINE static bool DemangleRustSymbol(const char* mangled,
+                                                       std::string* out) {
   char buf[2048];
   using absl::debugging_internal::DemangleRustSymbolEncoding;
   if (DemangleRustSymbolEncoding(mangled, buf, sizeof(buf))) {
