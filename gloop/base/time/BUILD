@@ -23,6 +23,7 @@ load(
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
     features = ["header_modules"],
 )
