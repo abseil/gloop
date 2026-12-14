@@ -29,7 +29,7 @@ platform(
     exec_properties = {
         "OSArch": "amd64",
         "cache-silo-key": "n2-highmem-8-2026-05-02",
-        "container-image": "docker://gcr.io/google.com/absl-177019/oss-linux-latest@sha256:fd9e2ce179533e027466d47157a7581aec99de5a72b46ac43165a5d58855d3ba",
+        "container-image": "docker://gcr.io/google.com/absl-177019/oss-linux-latest@sha256:a2ef1d5cae4905ccd14ad678858fc5bc2e99e9ad09cd8d208cd72074fbf3e497",
         "dockerRunAsRoot": "true",
     },
 )
@@ -43,7 +43,7 @@ platform(
     exec_properties = {
         "OSArch": "amd64",
         "cache-silo-key": "n2-highmem-8-2026-05-02",
-        "container-image": "docker://gcr.io/google.com/absl-177019/gloop-linux-floor@sha256:84c27f0ce5c4897bf88d88bf02d2344be882422d28c730a488f5a37fdf48d758",
+        "container-image": "docker://gcr.io/google.com/absl-177019/gloop-linux-floor@sha256:9daace877601b2920a7e115eea6efb393ecacbff39f49a669724510eeffa32e1",
         "dockerRunAsRoot": "true",
     },
 )
@@ -57,7 +57,7 @@ platform(
     exec_properties = {
         "OSArch": "arm64",
         "cache-silo-key": "t2a-standard-8-2026-05-02",
-        "container-image": "docker://gcr.io/google.com/absl-177019/oss-linux-latest@sha256:fd9e2ce179533e027466d47157a7581aec99de5a72b46ac43165a5d58855d3ba",
+        "container-image": "docker://gcr.io/google.com/absl-177019/oss-linux-latest@sha256:a2ef1d5cae4905ccd14ad678858fc5bc2e99e9ad09cd8d208cd72074fbf3e497",
         "dockerRunAsRoot": "true",
     },
 )

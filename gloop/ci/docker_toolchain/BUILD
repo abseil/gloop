@@ -21,3 +21,5 @@ package(
 )
 
 filegroup(name = "empty")
+
+filegroup(name = "stl_headers")
