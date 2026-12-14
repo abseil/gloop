@@ -21,7 +21,9 @@ load("@rules_license//rules:license.bzl", "license")
 
 package(
     default_applicable_licenses = [":license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
+    features = ["header_modules"],
 )
 
 license(
@@ -52,13 +54,13 @@ config_setting(
 )
 
 config_setting(
-    name = "tsan_enabled",
-    flag_values = {":sanitizer": "tsan"},
+    name = "msan_enabled",
+    flag_values = {":sanitizer": "msan"},
 )
 
 config_setting(
-    name = "msan_enabled",
-    flag_values = {":sanitizer": "msan"},
+    name = "tsan_enabled",
+    flag_values = {":sanitizer": "tsan"},
 )
 
 config_setting(
@@ -76,6 +78,23 @@ config_setting(
     flag_values = {":stdlib": "libstdc++"},
 )
 
+cc_library(
+    name = "gloop_test_main",
+    testonly = True,
+    srcs = ["gloop_test_main.cc"],
+    visibility = [
+        "//gloop:__subpackages__",
+    ],
+    deps = [":enforce_gloop_support"],
+    implementation_deps = [
+        "//gloop/base:init_google",
+        "@fuzztest//fuzztest:init_fuzztest",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest_for_library",
+    ],
+    alwayslink = 1,
+)
+
 # The default malloc to use for tests.
 cc_library(
     name = "malloc",
@@ -85,25 +104,8 @@ cc_library(
     ],
     deps = select({
         ":asan_enabled": [],
-        ":tsan_enabled": [],
         ":msan_enabled": [],
+        ":tsan_enabled": [],
         "//conditions:default": ["@tcmalloc//tcmalloc"],
     }) + [":enforce_gloop_support"],
-)
-
-cc_library(
-    name = "gloop_test_main",
-    testonly = True,
-    srcs = ["gloop_test_main.cc"],
-    visibility = [
-        "//gloop:__subpackages__",
-    ],
-    deps = [
-        ":enforce_gloop_support",
-        "//gloop/base:init_google",
-        "@fuzztest//fuzztest:init_fuzztest",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest_for_library",
-    ],
-    alwayslink = 1,
 )

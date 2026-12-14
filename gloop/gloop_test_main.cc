@@ -31,13 +31,13 @@ GTEST_API_ int main(int argc, char** argv) {
                                     /*remove_flags=*/true);
   testing::InitGoogleTest(&argc, argv);
 
-  printf("Running main() from %s\n", __FILE__);
+  std::printf("Running main() from %s\n", __FILE__);
 
   // TODO Use benchmark::RunSpecifiedBenchmarksThenExit() once
   // the migration is complete.
   if (!benchmark::GetBenchmarkFilter().empty()) {
     benchmark::RunSpecifiedBenchmarks();
-    exit(0);
+    std::exit(0);
   }
 
   fuzztest::ParseAbslFlags(argc, argv);
