@@ -25,11 +25,13 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_OS_CORE_CPU_SET_H_
 #define THIRD_PARTY_GLOOP_UTIL_OS_CORE_CPU_SET_H_
 
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE 1  // Required as per the man page for CPU_SET.
+#endif
 #include <sched.h>
 
 #include <cstdint>
-#include <ostream>
+#include <iosfwd>
 #include <string>
 
 #include "absl/log/check.h"
