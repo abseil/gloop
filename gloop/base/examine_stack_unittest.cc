@@ -21,7 +21,9 @@
 #include "gloop/base/examine_stack.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
+#include <ios>
 #include <string>
 #include <vector>
 
@@ -111,7 +113,8 @@ MATCHER(HasRegisterDump, "") {
       "r8",  "r14", "rbp", "rsp", "rsi",
       "rip", "cr2", "trp"
 #elif defined(__aarch64__)
-      "x0", "x30", "sp", "pc", "pstate"
+      "x0",     "x30", "sp", "pc",
+      "pstate", "esr"
 #elif defined(__riscv__)
       "pc",
       "ra",

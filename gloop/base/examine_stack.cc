@@ -269,23 +269,66 @@ static bool GetRegister(int i, void* const vuc, uintptr_t* value,
   return false;
 }
 #elif defined(__aarch64__)
+// Finds the ESR_EL1 value that the kernel saved in the esr_context record of
+// the signal frame. Returns false if there is no such record, for example when
+// the thread has never taken a fault. The kernel keeps the last fault's
+// syndrome per thread, so for a signal not raised by a fault (e.g. SIGABRT)
+// the record, if present, describes an earlier fault; consumers should
+// interpret it together with the signal number and si_code, as with x86 `err`
+// and `trp`.
+//
+// uc_mcontext.__reserved holds a sequence of 16-byte aligned records, each
+// starting with a {magic, size} header, ending with a zero-size terminator (see
+// the Linux UAPI header arch/arm64/include/uapi/asm/sigcontext.h). The
+// esr_context layout is spelled out here because older kernel headers do not
+// define it. The walk doesn't assume the records are well formed and never
+// reads past the end of __reserved.
+//
+// Async-signal-safe.
+static bool GetAarch64Esr(const ucontext_t* uc, uintptr_t* esr) {
+  constexpr uint32_t kEsrMagic = 0x45535201;
+  struct EsrContext {
+    uint32_t magic;
+    uint32_t size;
+    uint64_t esr;
+  };
+  // Every record is a multiple of 16 bytes, so this is also the smallest one.
+  constexpr size_t kRecordAlign = 16;
+  static_assert(sizeof(EsrContext) == kRecordAlign);
+  const char* const begin =
+      reinterpret_cast<const char*>(uc->uc_mcontext.__reserved);
+  const char* const end = begin + sizeof(uc->uc_mcontext.__reserved);
+
+  for (const char* cur = begin;
+       static_cast<size_t>(end - cur) >= sizeof(EsrContext);) {
+    const auto* record = reinterpret_cast<const EsrContext*>(cur);
+    // Stop at the terminator (size 0) or a malformed record.
+    if (record->size == 0 || record->size % kRecordAlign != 0) break;
+    if (record->magic == kEsrMagic) {
+      *esr = record->esr;
+      return true;
+    }
+    if (record->size > static_cast<size_t>(end - cur)) break;
+    cur += record->size;
+  }
+  return false;
+}
+
 static bool GetRegister(int i, void* const vuc, uintptr_t* value,
                         const char** name) {
-  (void)kNoPrint;  // unused
-
-  static const std::array<const char*, 34> reg_names = {
+  static constexpr auto reg_names = std::to_array<const char*>({
       " x0", " x1", " x2", " x3", " x4", " x5", " x6",    " x7", " x8",
       " x9", "x10", "x11", "x12", "x13", "x14", "x15",    "x16", "x17",
       "x18", "x19", "x20", "x21", "x22", "x23", "x24",    "x25", "x26",
-      "x27", "x28", "x29", "x30", "sp",  "pc",  "pstate",
-  };
+      "x27", "x28", "x29", "x30", "sp",  "pc",  "pstate", "esr",
+  });
   ucontext_t* uc = reinterpret_cast<ucontext_t*>(vuc);
   constexpr int kNumMcontextRegs =
       std::extent_v<decltype(uc->uc_mcontext.regs)>;
 
-  // For aarch64, we dump 3 additional special registers not
-  // in uc_mcontext.regs.
-  static_assert(kNumMcontextRegs + 3 == reg_names.size());
+  // For aarch64, we dump 4 additional special registers not
+  // in uc_mcontext.regs. `esr` is skipped when the kernel did not save it.
+  static_assert(kNumMcontextRegs + 4 == reg_names.size());
 
   if (static_cast<size_t>(i) < reg_names.size()) {
     *name = reg_names[i];
@@ -298,6 +341,9 @@ static bool GetRegister(int i, void* const vuc, uintptr_t* value,
         break;
       case kNumMcontextRegs + 2:
         *value = uc->uc_mcontext.pstate;
+        break;
+      case kNumMcontextRegs + 3:
+        if (!GetAarch64Esr(uc, value)) *name = kNoPrint;
         break;
       default:
         *value = uc->uc_mcontext.regs[i];
