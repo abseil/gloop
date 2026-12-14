@@ -439,7 +439,7 @@ void Fiber::Body() {
 }
 
 void Fiber::InternalJoin() {
-  Select({joinable_.OnEvent()});
+  Select({joinable_.OnEvent()}, "Fiber::Join");
   MarkJoined();
 }
 
@@ -480,7 +480,7 @@ std::pair<Fiber::CleanupFn*, bool> Fiber::MarkFinished() {
     // This fiber has become joinable as it, and all children, are finished.
     // We only signal attached fibers as detached fibers are self-joining.
     if (cleanup == nullptr) {
-      joinable_.Notify();
+      joinable_.Notify("Fiber::Joinable");
     }
     return {cleanup, true};
   }
@@ -512,7 +512,7 @@ void Fiber::MarkJoined() {
     absl::MutexLock l(parent_->mu_);
     parent_->children_.erase(this);
     if (parent_->children_.empty() && parent_->state_ == FINISHED) {
-      parent_->joinable_.Notify();
+      parent_->joinable_.Notify("Fiber::Joinable");
     }
   } else {
     // We were joined and have no parent. All of our children must already be
@@ -571,7 +571,7 @@ void Fiber::Cancel() ABSL_NO_THREAD_SAFETY_ANALYSIS {
           fiber->PerDomainCounters().fibers_cancelled.fetch_add(
               1, std::memory_order_relaxed);
         }
-        fiber->cancellation_.Notify();
+        fiber->cancellation_.Notify("Fiber::Cancel");
       }
 
       class ScopedMutexUnlocker {
