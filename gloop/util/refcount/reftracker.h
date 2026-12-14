@@ -68,7 +68,7 @@ class RefTracker {
     int depth;
     void* stack[kMaxDepth];
   };
-  typedef std::map<const void*, StackTrace> OwnerMap;
+  using OwnerMap = std::map<const void*, StackTrace>;
 
   mutable absl::Mutex mu_;
   OwnerMap owners_;

@@ -36,6 +36,7 @@
 #include "absl/container/node_hash_map.h"
 #include "absl/hash/hash_testing.h"
 #include "absl/log/log.h"
+#include "gloop/util/refcount/reference_counted.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -576,6 +577,12 @@ TEST(ReffedPtrTest, Swap) {
   ASSERT_EQ(rct_b.count(), 1);
   ASSERT_EQ(a.get(), &rct_a);
   ASSERT_EQ(b.get(), &rct_b);
+}
+
+class RefCountedObj : public ::util::ReferenceCounted {};
+
+TEST(ReffedPtrTest, Compatibility) {
+  reffed_ptr<RefCountedObj> a(new RefCountedObj);
 }
 
 TEST(ReffedPtrTest, STLMembership) {

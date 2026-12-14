@@ -102,6 +102,7 @@ cc_test(
     srcs = ["reffed_ptr_test.cc"],
     visibility = ["//visibility:private"],
     deps = [
+        ":reference_counted",
         ":reffed_ptr",
         "//gloop:gloop_test_main",
         "@abseil-cpp//absl/base:core_headers",
