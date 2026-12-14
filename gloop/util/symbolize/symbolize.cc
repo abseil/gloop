@@ -25,6 +25,7 @@
 #include "absl/base/attributes.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+#include "absl/strings/match.h"
 #include "absl/strings/string_view.h"
 
 #if __ELF__
@@ -35,6 +36,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -45,6 +47,15 @@
 #include <string>
 #include <tuple>
 #include <vector>
+
+#ifdef __linux__
+#include <sys/mman.h>
+#include <unistd.h>
+
+#ifndef MADV_POPULATE_READ
+#define MADV_POPULATE_READ 22  // Linux 5.14+
+#endif
+#endif  // __linux__
 
 #include "absl/base/call_once.h"
 #include "absl/base/optimization.h"
@@ -277,6 +288,64 @@ void SymbolMap::ReserveAdditionalSymbols(size_t count) {
   }
 }
 
+namespace {
+
+#ifdef __linux__
+// Pages in the memory page at address `page`, if it isn't resident already.
+// Returns false if reading that page would fault, and true otherwise.
+bool PrefaultPage(uintptr_t page, size_t page_size) {
+  if (madvise(reinterpret_cast<void*>(page), page_size, MADV_POPULATE_READ) ==
+      0) {
+    return true;
+  }
+  switch (errno) {
+    case EFAULT:  // Reading would raise SIGBUS (e.g. on an I/O error).
+#ifdef EHWPOISON
+    case EHWPOISON:  // The page is hardware-poisoned.
+#endif
+    case ENOMEM:  // Not mapped, or no memory to page it in.
+      return false;
+    default:
+      // Most likely EINVAL from kernels older than 5.14, which don't support
+      // MADV_POPULATE_READ. Let the caller read the page directly.
+      return true;
+  }
+}
+#endif  // __linux__
+
+// Returns false if reading the NUL-terminated string at `str` would fault, and
+// true otherwise.
+//
+// Without copy_symbol_names_, symbol names point into read-only file mappings
+// of string tables, which are paged in only when a name is first read. If the
+// storage behind such a file starts failing after the mapping was created (e.g.
+// a disk or a network block device returns I/O errors), that first read raises
+// SIGBUS. MADV_POPULATE_READ reports such failures as an error instead.
+#ifdef __linux__
+bool CanReadString(const char* str) {
+  const int saved_errno = errno;
+  const uintptr_t page_size = getpagesize();
+  bool readable = true;
+  for (uintptr_t page = reinterpret_cast<uintptr_t>(str) & ~(page_size - 1);;
+       page += page_size) {
+    if (!PrefaultPage(page, page_size)) {
+      readable = false;
+      break;
+    }
+    const char* const begin =
+        std::max(str, reinterpret_cast<const char*>(page));
+    const char* const end = reinterpret_cast<const char*>(page + page_size);
+    if (absl::StrContains(absl::string_view(begin, end - begin), '\0')) break;
+  }
+  errno = saved_errno;
+  return readable;
+}
+#else
+bool CanReadString(const char* /*str*/) { return true; }
+#endif  // __linux__
+
+}  // namespace
+
 bool SymbolMap::GetSymbolInfoAtPosition(uint64_t pos, const char** name,
                                         uint64_t* start, uint64_t* size) const {
   EnsureFinalized();
@@ -314,19 +383,20 @@ bool SymbolMap::GetSymbolInfoAtPosition(uint64_t pos, const char** name,
                                 ? symbols_[index].size
                                 : GetSizeWithAddr(index, sym_addr);
   if ((sym_size == 0) || (pos >= sym_addr && pos - sym_addr < sym_size)) {
-    if (start) *start = sym_addr;
-    if (size) *size = sym_size;
-
     // Multiple symbols may have the same address. We prefer the
     // lexicographically greatest name. (We assume all symbols with the same
     // start also have the same size, since otherwise would imply an ODR
     // violation.)
     if (name) {
-      auto get_name = [this](size_t i) {
-        return (symbol_map_compression_level_ == 0) ? symbols_[i].name
-                                                    : GetName(i);
+      // Returns nullptr for names that can't be read; see CanReadString().
+      auto get_name = [this](size_t i) -> const char* {
+        const char* const sym_name = (symbol_map_compression_level_ == 0)
+                                         ? symbols_[i].name
+                                         : GetName(i);
+        return (copy_symbol_names_ || CanReadString(sym_name)) ? sym_name
+                                                               : nullptr;
       };
-      *name = get_name(index);
+      const char* best_name = get_name(index);
       size_t eq_index = index;
       while (eq_index != 0) {
         --eq_index;
@@ -334,11 +404,16 @@ bool SymbolMap::GetSymbolInfoAtPosition(uint64_t pos, const char** name,
           break;
         }
         const char* prev_name = get_name(eq_index);
-        if (strcmp(prev_name, *name) > 0) {
-          *name = prev_name;
+        if (prev_name != nullptr &&
+            (best_name == nullptr || strcmp(prev_name, best_name) > 0)) {
+          best_name = prev_name;
         }
       }
+      if (best_name == nullptr) return false;
+      *name = best_name;
     }
+    if (start) *start = sym_addr;
+    if (size) *size = sym_size;
 
     return true;
   }

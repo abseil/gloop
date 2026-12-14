@@ -22,11 +22,15 @@
 
 #include <elf.h>
 #include <sys/auxv.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <ios>
 #include <limits>
 #include <map>
@@ -37,6 +41,7 @@
 #include <vector>
 
 #include "absl/base/attributes.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/node_hash_set.h"
 #include "absl/debugging/internal/vdso_support.h"
 #include "absl/flags/flag.h"
@@ -50,6 +55,10 @@
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "tcmalloc/malloc_extension.h"
+
+#ifndef MADV_POPULATE_READ
+#define MADV_POPULATE_READ 22  // Linux 5.14+
+#endif
 
 using util::SymbolMap;
 
@@ -237,6 +246,73 @@ TEST_P(SymbolMapTest, GetDemangledRustSymbolAtPosition) {
   ASSERT_EQ("", symbol_map->GetDemangledSymbolAtPosition(0x00));
   ASSERT_EQ("crate::module::foo",
             symbol_map->GetDemangledSymbolAtPosition(0x40));
+}
+
+// Names that point into a file mapping, like the string tables that the cached
+// map uses, can become unreadable if the storage of the file fails. Simulate
+// that by truncating the file: reading past its end raises SIGBUS.
+TEST_P(SymbolMapTest, SkipsNamesThatCannotBeRead) {
+  const size_t page_size = getpagesize();
+  std::string path = absl::StrCat(testing::TempDir(), "/strtab.XXXXXX");
+  const int fd = mkstemp(path.data());
+  ASSERT_NE(fd, -1) << strerror(errno);
+  absl::Cleanup close_fd = [fd] { close(fd); };
+  ASSERT_EQ(unlink(path.c_str()), 0) << strerror(errno);
+  ASSERT_EQ(ftruncate(fd, 2 * page_size), 0) << strerror(errno);
+  // "aaa" is in the first page, "zzz" is in the second one, and "xyz" starts
+  // in the first page and ends in the second one.
+  const off_t aaa = 0;
+  const off_t xyz = page_size - 2;
+  const off_t zzz = page_size + 2;
+  ASSERT_EQ(pwrite(fd, "aaa", 4, aaa), 4);
+  ASSERT_EQ(pwrite(fd, "xyz", 4, xyz), 4);
+  ASSERT_EQ(pwrite(fd, "zzz", 4, zzz), 4);
+  void* const mapping =
+      mmap(nullptr, 2 * page_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  ASSERT_NE(mapping, MAP_FAILED) << strerror(errno);
+  absl::Cleanup unmap = [mapping, page_size] {
+    munmap(mapping, 2 * page_size);
+  };
+  if (madvise(mapping, page_size, MADV_POPULATE_READ) != 0) {
+    GTEST_SKIP() << "MADV_POPULATE_READ is not supported: " << strerror(errno);
+  }
+  const char* const strtab = static_cast<const char*>(mapping);
+
+  std::unique_ptr<SymbolMap> symbol_map =
+      util::SymbolMapTestPeer::CreateEmpty(/*compression_level=*/GetParam());
+  symbol_map->AddSymbol(strtab + aaa, /*start=*/0x40, /*size=*/0x40);
+  symbol_map->AddSymbol(strtab + zzz, /*start=*/0x80, /*size=*/0x40);
+  symbol_map->AddSymbol(strtab + xyz, /*start=*/0xc0, /*size=*/0x40);
+  // Aliases, which are resolved to the lexicographically greatest name.
+  symbol_map->AddSymbol(strtab + aaa, /*start=*/0x100, /*size=*/0x40);
+  symbol_map->AddSymbol(strtab + zzz, /*start=*/0x100, /*size=*/0x40);
+
+  EXPECT_STREQ(symbol_map->GetSymbolAtPosition(0x40), "aaa");
+  EXPECT_STREQ(symbol_map->GetSymbolAtPosition(0x80), "zzz");
+  EXPECT_STREQ(symbol_map->GetSymbolAtPosition(0xc0), "xyz");
+  EXPECT_STREQ(symbol_map->GetSymbolAtPosition(0x100), "zzz");
+
+  ASSERT_EQ(ftruncate(fd, page_size), 0) << strerror(errno);
+
+  EXPECT_STREQ(symbol_map->GetSymbolAtPosition(0x40), "aaa");
+  EXPECT_EQ(symbol_map->GetSymbolAtPosition(0x80), nullptr);
+  EXPECT_EQ(symbol_map->GetDemangledSymbolAtPosition(0x80), "");
+  EXPECT_EQ(symbol_map->GetSymbolAtPosition(0xc0), nullptr);
+  EXPECT_STREQ(symbol_map->GetSymbolAtPosition(0x100), "aaa");
+
+  // A symbol with an unreadable name is not found, and no output is updated,
+  // unless the caller does not ask for the name.
+  const char* name = nullptr;
+  uint64_t start = 0;
+  uint64_t size = 0;
+  EXPECT_FALSE(symbol_map->GetSymbolInfoAtPosition(0x80, &name, &start, &size));
+  EXPECT_EQ(name, nullptr);
+  EXPECT_EQ(start, 0);
+  EXPECT_EQ(size, 0);
+  EXPECT_TRUE(
+      symbol_map->GetSymbolInfoAtPosition(0x80, nullptr, &start, &size));
+  EXPECT_EQ(start, 0x80);
+  EXPECT_EQ(size, 0x40);
 }
 
 TEST_P(SymbolMapTest, Iterator) {

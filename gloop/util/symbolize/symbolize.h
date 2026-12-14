@@ -97,7 +97,9 @@ class SymbolMap : public internal::SymbolMapSink {
   // total size at the locations specified. If any output pointers are
   // nullptr, that particular information is not stored. Returns false
   // and does not update any values if it can not find a matching
-  // symbol.
+  // symbol, or if `name` is not nullptr and the symbol's name can not be
+  // read (e.g. because the storage of the file it is mapped from returns
+  // I/O errors).
   // Finalizes the map.
   bool GetSymbolInfoAtPosition(uint64_t pos, const char** name, uint64_t* start,
                                uint64_t* size) const;

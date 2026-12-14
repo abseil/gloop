@@ -217,6 +217,7 @@ RO_SEGMENT = [
         ":symbolize",
         "//gloop:gloop_test_main",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/container:node_hash_set",
         "@abseil-cpp//absl/debugging:debugging_internal",
         "@abseil-cpp//absl/flags:flag",
