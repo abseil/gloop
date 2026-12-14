@@ -25,13 +25,9 @@
 
 #include <string>
 
-#include "absl/flags/declare.h"
-#include "gloop/base/port.h"
+#include "gloop/base/port.h"  // IWYU pragma: keep
 
 using IOPriorityClass = int;
-
-// DEPRECATED: this flag has no effect
-ABSL_DECLARE_FLAG(bool, use_io_priority);
 
 namespace util {
 

@@ -21,6 +21,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     features = ["header_modules"],
 )
 
@@ -34,7 +35,25 @@ cc_library(
     }) + [
         "//gloop:enforce_gloop_support",
         "//gloop/base:port",
+    ],
+)
+
+cc_library(
+    name = "io-priority_real",
+    srcs = ["io-priority.cc"],
+    hdrs = ["io-priority.h"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "//gloop/base:port",
+    ],
+    implementation_deps = [
+        "//gloop/base:linux_syscall_support",
+        "//gloop/base:sysinfo",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/synchronization",
     ],
 )
 
@@ -45,24 +64,9 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/base:port",
-        "@abseil-cpp//absl/flags:flag",
     ],
-)
-
-cc_library(
-    name = "io-priority_real",
-    srcs = ["io-priority.cc"],
-    hdrs = ["io-priority.h"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop/base:linux_syscall_support",
-        "//gloop/base:port",
-        "//gloop/base:sysinfo",
-        "@abseil-cpp//absl/base:core_headers",
+    implementation_deps = [
         "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/synchronization",
     ],
 )
 

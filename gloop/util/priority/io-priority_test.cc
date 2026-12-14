@@ -21,6 +21,7 @@
 #include "gloop/util/priority/io-priority.h"
 
 #include <linux/ioprio.h>
+#include <sys/types.h>
 
 #include <cstdint>
 #include <limits>
