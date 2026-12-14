@@ -20,12 +20,12 @@
 
 #include "gloop/base/examine_stack.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <ios>
 #include <string>
-#include <vector>
 
 #include "absl/algorithm/container.h"
 #include "absl/base/attributes.h"
@@ -108,29 +108,21 @@ INSTANTIATE_TEST_SUITE_P(DumpStack, ExamineStackTest,
 //  - lines should not be longer than 80 characters
 //  - they should contain expected registers.
 MATCHER(HasRegisterDump, "") {
-  const std::vector<absl::string_view> regs = {
 #if defined(__x86_64__)
-      "r8",  "r14", "rbp", "rsp", "rsi",
-      "rip", "cr2", "trp"
+  static constexpr auto regs = std::to_array<absl::string_view>(
+      {"r8", "r14", "rbp", "rsp", "rsi", "rip", "cr2", "trp"});
 #elif defined(__aarch64__)
-      "x0",     "x30", "sp", "pc",
-      "pstate", "esr"
-#elif defined(__riscv__)
-      "pc",
-      "ra",
-      "sp",
-      "gp",
-      "tp",
-      "t6",
-      "s1",
-      "a7",
-      "s"
-      "11"
+  static constexpr auto regs = std::to_array<absl::string_view>(
+      {"x0", "x30", "sp", "pc", "pstate", "esr"});
+#elif defined(__riscv)
+  static constexpr auto regs = std::to_array<absl::string_view>(
+      {"pc", "ra", "sp", "gp", "tp", "t6", "s1", "a7", "s11"});
 #elif defined(__powerpc__)
-      "r0",   "r31",   "nip", "msr",
-      "trap", "result"
+  static constexpr auto regs = std::to_array<absl::string_view>(
+      {"r0", "r31", "nip", "msr", "trap", "result"});
+#else
+  static constexpr std::array<absl::string_view, 0> regs{};
 #endif
-  };
   bool saw_cpu_registers = false;
   size_t regcount = 0;
   for (const absl::string_view line : absl::StrSplit(arg, "\n")) {

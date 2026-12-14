@@ -433,40 +433,9 @@ static bool GetRegister(int i, void* const vuc, uintptr_t* value,
 
   ucontext_t* uc = reinterpret_cast<ucontext_t*>(vuc);
   static const std::array<const char*, 32> reg_names = {
-      "pc",
-      "ra",
-      "sp",
-      "gp",
-      "tp",
-      "t0",
-      "t1",
-      "t2",
-      "s0",
-      "s1",
-      "a0",
-      "a1",
-      "a2",
-      "a3",
-      "a4",
-      "a5",
-      "a6",
-      "a7",
-      "s2",
-      "s3",
-      "s4",
-      "s5",
-      "s6",
-      "s7",
-      "s8",
-      "s9",
-      "s"
-      "10",
-      "s"
-      "11",
-      "t3",
-      "t4",
-      "t5",
-      "t6",
+      "pc", "ra", "sp", "gp", "tp",  "t0",  "t1", "t2", "s0", "s1", "a0",
+      "a1", "a2", "a3", "a4", "a5",  "a6",  "a7", "s2", "s3", "s4", "s5",
+      "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
   };
   static_assert(std::extent_v<decltype(uc->uc_mcontext.__gregs)> ==
                 reg_names.size());
