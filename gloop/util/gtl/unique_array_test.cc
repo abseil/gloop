@@ -189,6 +189,10 @@ TEST(UniqueArrayTest, MallocExtensionsCanBeUsedWithVolatileType) {
 
 struct alignas(ABSL_CACHELINE_SIZE) Overaligned {};
 
+struct alignas(ABSL_CACHELINE_SIZE) OveralignedNonTrivial {
+  std::vector<int> v;
+};
+
 TEST(UniqueArrayTest,
      CtorFromRawPointerWithTriviallyDestructibleOveralignedType) {
   Overaligned* ptr = new Overaligned[kArraySize];
@@ -209,6 +213,24 @@ TEST(UniqueArrayTest,
 #endif
 
   buffer->reset();
+#endif
+}
+
+TEST(UniqueArrayTest, CtorFromRawPointerWithNonTrivialOveralignedType) {
+  static_assert(!std::is_trivially_destructible_v<OveralignedNonTrivial>);
+  static_assert(alignof(OveralignedNonTrivial) > 2 * sizeof(size_t));
+  OveralignedNonTrivial* ptr = new OveralignedNonTrivial[kArraySize];
+  UniqueArray<OveralignedNonTrivial> buffer(ptr, kArraySize);
+  EXPECT_THAT(buffer, Not(IsNull()));
+  EXPECT_THAT(buffer, SizeIs(kArraySize));
+}
+
+TEST(UniqueArrayTest, CtorFromRawPointerFailsWithBadSizeNonTrivialOveraligned) {
+#if !defined(NDEBUG) || ABSL_OPTION_HARDENED
+  OveralignedNonTrivial* ptr = new OveralignedNonTrivial[kArraySize];
+  EXPECT_DEATH(UniqueArray<OveralignedNonTrivial> buffer(ptr, kArraySize + 1),
+               "");
+  delete[] ptr;
 #endif
 }
 
@@ -270,6 +292,25 @@ TEST(UniqueArrayTest, CtorFromUniquePtrFailsWithBadSizeOveraligned) {
   auto ptr = std::unique_ptr<Overaligned[]>(new Overaligned[kArraySize]);
   EXPECT_DEATH(UniqueArray<Overaligned> buffer(std::move(ptr), kArraySize + 1),
                "");
+#endif
+}
+
+TEST(UniqueArrayTest, CtorFromUniquePtrNonTrivialOveraligned) {
+  auto ptr = std::unique_ptr<OveralignedNonTrivial[]>(
+      new OveralignedNonTrivial[kArraySize]);
+  UniqueArray<OveralignedNonTrivial> buffer(std::move(ptr), kArraySize);
+  EXPECT_THAT(ptr, IsNull());
+  EXPECT_THAT(buffer, Not(IsNull()));
+  EXPECT_THAT(buffer, SizeIs(kArraySize));
+}
+
+TEST(UniqueArrayTest, CtorFromUniquePtrFailsWithBadSizeNonTrivialOveraligned) {
+#if !defined(NDEBUG) || ABSL_OPTION_HARDENED
+  auto ptr = std::unique_ptr<OveralignedNonTrivial[]>(
+      new OveralignedNonTrivial[kArraySize]);
+  EXPECT_DEATH(
+      UniqueArray<OveralignedNonTrivial> buffer(std::move(ptr), kArraySize + 1),
+      "");
 #endif
 }
 

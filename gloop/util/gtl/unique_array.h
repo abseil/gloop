@@ -22,6 +22,7 @@
 #define THIRD_PARTY_GLOOP_UTIL_GTL_UNIQUE_ARRAY_H_
 
 #include <cstddef>
+#include <cstring>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -69,7 +70,7 @@ namespace internal {
 // ownership of the underlying `std::unique_ptr<T[]>`.
 // * Supports validating a user-provided size when constructing a `UniqueArray`
 // from an existing pointer (either raw or smart). The validation uses cookies
-// as defined by the C++ Itanium ABI for `new[]` allocations, and is therefore
+// as defined by the platform C++ ABI for `new[]` allocations, and is therefore
 // limited to the cases where the array cookie is available.
 //
 // `UniqueArray` has a well-defined moved-from state, identical to the
@@ -131,7 +132,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // requirements beyond size.
   // - `ptr` must point to an array of `size` or more elements. The requirement
   // is enforced, and the constructor fails,  when an array cookie is available
-  // according to the C++ Itanium ABI, and Abseil hardening is enabled.
+  // according to the platform C++ ABI, and Abseil hardening is enabled.
   template <typename D = deleter_type,
             std::enable_if_t<std::is_default_constructible_v<D>, int> = 0>
 #if ABSL_HAVE_CPP_ATTRIBUTE(clang::unsafe_buffer_usage)
@@ -158,7 +159,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // When `ptr` is not nullptr:
   // - `ptr` must point to an array of `size` or more elements. The requirement
   // is enforced, and the constructor fails, when an array cookie is available
-  // according to the C++ Itanium ABI, and Abseil hardening is enabled.
+  // according to the platform C++ ABI, and Abseil hardening is enabled.
 #if ABSL_HAVE_CPP_ATTRIBUTE(clang::unsafe_buffer_usage)
   [[clang::unsafe_buffer_usage]]
 #endif
@@ -357,7 +358,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
 
   // Replacement for non-standard API `std::__has_array_cookie`. Returns
   // `true_type` when the array type requires an array cookie according to the
-  // Itanium C++ ABI, `false_type` otherwise.
+  // platform C++ ABI, `false_type` otherwise.
   template <typename ArrayType>
   struct has_array_cookie
       : std::negation<std::is_trivially_destructible<ArrayType> > {};
@@ -380,21 +381,43 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
 
   // Replacement for the non-standard API `std::__get_array_cookie`. `ptr` is a
   // pointer to a `new[]` allocation expected to have an array cookie according
-  // to the Itanium C++ ABI.
+  // to the platform C++ ABI.
   template <typename ArrayType>
-  // Using the same attribute than libc++ to avoid failures when
+  // Using the same attribute as libc++ to avoid failures when
   // -fsanitize-address-poison-custom-array-cookie is enabled.
   ABSL_ATTRIBUTE_NO_SANITIZE_ADDRESS size_t
   get_array_cookie(ArrayType const* ptr) {
     static_assert(has_array_cookie<ArrayType>::value,
                   "Trying to access the array cookie of a type that is not "
                   "guaranteed to have one");
-    size_t const* cookie = reinterpret_cast<size_t const*>(ptr) - 1;
-    return *cookie;
+#if defined(_WIN32) && defined(_MSC_VER)
+    // Microsoft C++ ABI stores the element count at the start of the
+    // allocation, padded up to alignof(ArrayType) bytes before element 0.
+    constexpr size_t cookie_size = alignof(ArrayType) > sizeof(size_t)
+                                       ? alignof(ArrayType)
+                                       : sizeof(size_t);
+    const char* count_ptr = reinterpret_cast<const char*>(ptr) - cookie_size;
+#elif defined(__arm__) || (defined(__APPLE__) && defined(__aarch64__))
+    // ARM C++ ABI (32-bit ARM and Apple ARM64) stores
+    // {size_t element_size; size_t element_count;} at the start of the
+    // allocation, padded up to alignof(ArrayType) bytes before element 0.
+    constexpr size_t cookie_size = alignof(ArrayType) > 2 * sizeof(size_t)
+                                       ? alignof(ArrayType)
+                                       : 2 * sizeof(size_t);
+    const char* count_ptr =
+        reinterpret_cast<const char*>(ptr) - cookie_size + sizeof(size_t);
+#else
+    // Vanilla Itanium C++ ABI right-justifies the element count immediately
+    // before element 0.
+    const char* count_ptr = reinterpret_cast<const char*>(ptr) - sizeof(size_t);
+#endif
+    size_t element_count;
+    std::memcpy(&element_count, count_ptr, sizeof(element_count));
+    return element_count;
   }
 
   // When `ptr` points to a `new[]` allocation, storing a cookie with the
-  // allocated length, as described in the Itanium C++ ABI, returns `true` when
+  // allocated length, as described in the platform C++ ABI, returns `true` when
   // the `size` is smaller or equal than the cookie, `false` otherwise. In cases
   // where there is no cookie, the provided `size` can not be validated and we
   // have to trust it, hence we always return `true`.
