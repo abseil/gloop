@@ -25,12 +25,8 @@
 
 // IWYU pragma: private, include "gloop/util/intervaltree/intervaltree.h"
 
-#include <stddef.h>
-
 #include <algorithm>
-#include <iosfwd>
 #include <iterator>
-#include <memory>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -215,8 +211,8 @@ std::string IntervalTree<K, V, KeyLess>::DebugTreeString(
   if (node == nullptr) return "";
   if (loc.size() >= 5) return "\n" + loc + "5+";
 
-  // Note(Chris0804): I can not use StringAppendF because I don't know
-  // the type of node->value_ (type V must have a stream serialization)
+  // Note: cannot use StringAppendF because the type of node->value is arbitrary
+  // (type V must have a stream serialization).
   std::stringstream ss;
   ss << DebugTreeString(node->left_, loc + "L");
   ss << '\n'
@@ -881,7 +877,7 @@ IntervalNode<K, V, KeyLess>* IntervalTree<K, V, KeyLess>::Insert(const K& begin,
     newNode = ::new TreeNode(begin, end);
   } else if (deleted_.empty()) {
     // If there are no deleted notes allocate the node using the arena.
-    newNode = new (0, arena_) TreeNode(begin, end);
+    newNode = base::NewInArena<TreeNode>(arena_, begin, end);
   } else {
     // Otherwise there are deleted nodes and we use one of them.
     newNode = ::new (deleted_.back()) TreeNode(begin, end);
@@ -1124,8 +1120,8 @@ IntervalNode<K, V, KeyLess>* IntervalTree<K, V, KeyLess>::CreateNodeCopy(
   if (node_arena == nullptr) {
     newNode = ::new TreeNode(node_copy_from.begin, node_copy_from.end);
   } else {
-    newNode =
-        new (0, node_arena) TreeNode(node_copy_from.begin, node_copy_from.end);
+    newNode = base::NewInArena<TreeNode>(node_arena, node_copy_from.begin,
+                                         node_copy_from.end);
   }
   value_copy_function(node_copy_from.value, &(newNode->value));
   newNode->max_end_ = node_copy_from.max_end_;
@@ -1628,8 +1624,8 @@ IntervalNode<K, V, KeyLess>* IntervalIterator<K, V, KeyLess>::Prev() {
     return node_;
   }
 
-  // TODO : make this more efficient by maintaining the upper
-  // and lower bound, so we can remove extra call to FindLargest
+  // TODO: Make this more efficient by maintaining the upper and lower bound, so
+  // we can remove extra call to FindLargest.
 
   TreeNode* result = tree_->FindLargest(begin_, end_, node_->left_);
 
@@ -1767,4 +1763,4 @@ IntervalNode<K, V, KeyLess>* IntervalIterator<K, V, KeyLess>::PrevDelete() {
   return Get();
 }
 
-#endif  // THIRD_PARTY_GLOOP_UTIL_INTERVALTREE_INTERVALTREE_INL_H__
+#endif  // THIRD_PARTY_GLOOP_UTIL_INTERVALTREE_INTERVALTREE_INL_H_

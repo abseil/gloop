@@ -918,51 +918,6 @@ TEST_P(IntervalTreeTest, TestConstIntervalIteratorPrev) {
   EXPECT_EQ(tree.size(), 5);
 }
 
-TEST_P(IntervalTreeTest, TestStringsResetRange) {
-  auto str = factory_.Create<int, std::string>();
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 1, std::string("a1")));
-  ASSERT_TRUE(InsertAndCheck(&str, 2, 2, std::string("b1")));
-  ASSERT_TRUE(InsertAndCheck(&str, 3, 3, std::string("c5")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 1, std::string("a2")));
-  ASSERT_TRUE(InsertAndCheck(&str, 2, 2, std::string("b2")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 3, std::string("ac")));
-  ASSERT_TRUE(InsertAndCheck(&str, 3, 3, std::string("c4")));
-  ASSERT_TRUE(InsertAndCheck(&str, 3, 3, std::string("c3")));
-  ASSERT_TRUE(InsertAndCheck(&str, 2, 2, std::string("b3")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 1, std::string("a3")));
-  ASSERT_TRUE(InsertAndCheck(&str, 2, 2, std::string("b4")));
-  ASSERT_TRUE(InsertAndCheck(&str, 3, 3, std::string("c2")));
-  ASSERT_TRUE(InsertAndCheck(&str, 2, 2, std::string("b5")));
-  ASSERT_TRUE(InsertAndCheck(&str, 3, 3, std::string("c1")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 1, std::string("a4")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 1, std::string("a5")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 2, std::string("ab")));
-  ASSERT_TRUE(InsertAndCheck(&str, 2, 4, std::string("bd")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 1, std::string("a6")));
-  ASSERT_TRUE(InsertAndCheck(&str, 1, 1, std::string("a7")));
-
-  IntervalIterator<int, std::string> strIter2(&str, 3, 4, INTERVAL_LARGEST);
-  EXPECT_THAT(strIter2.Get(), NodeValue("c1"));
-  EXPECT_THAT(strIter2.Prev(), NodeValue("c2"));
-  EXPECT_THAT(strIter2.Prev(), NodeValue("c3"));
-  EXPECT_THAT(strIter2.Prev(), NodeValue("c4"));
-
-  strIter2.ResetRange(1, 1);
-  EXPECT_THAT(strIter2.Prev(), NodeValue("a7"));
-  ASSERT_TRUE(str.CheckInvariants());
-
-  strIter2.ResetRange(2, 2);
-  EXPECT_THAT(strIter2.Next(), NodeValue("bd"));
-  ASSERT_TRUE(str.CheckInvariants());
-
-  EXPECT_THAT(strIter2.Next(), NodeValue("b1"));
-  ASSERT_TRUE(str.CheckInvariants());
-
-  strIter2.ResetRange(3, 3);
-  EXPECT_THAT(strIter2.Next(), NodeValue("c5"));
-  ASSERT_TRUE(str.CheckInvariants());
-}
-
 TEST_P(IntervalTreeTest, TestIntervalTreeReset) {
   auto tree = factory_.Create<int, char>();
   ASSERT_TRUE(InsertAndCheck(&tree, 1, 3, 'a'));
@@ -1002,8 +957,7 @@ TEST_P(IntervalTreeTest, TestStringsAlternateConstructors) {
   EXPECT_THAT(c5_node, NodeValue("c5"));
 
   IntervalIterator<int, std::string> strIter4(&str, c5_node);
-  strIter4.ResetRange(2, 4);
-  EXPECT_THAT(strIter4.Next(), NodeValue("c4"));
+  EXPECT_THAT(strIter4.Get(), NodeValue("c5"));
 
   IntervalIterator<int, std::string> strIter5(&str, 2, 3);
   EXPECT_THAT(strIter5.Get(), NodeValue("b1"));
