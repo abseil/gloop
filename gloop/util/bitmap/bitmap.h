@@ -40,7 +40,6 @@
 #include <utility>
 
 #include "absl/base/macros.h"
-#include "absl/base/prefetch.h"
 #include "absl/hash/hash.h"
 #include "absl/log/check.h"
 #include "absl/numeric/bits.h"
@@ -88,20 +87,6 @@ template <typename W>
 bool GetBit(const std::atomic<W>* map, size_t index) {
   static constexpr size_t kIntBits = CHAR_BIT * sizeof(W);
   return map[index / kIntBits] & (W{1} << (index & (kIntBits - 1)));
-}
-
-// Prefetches the bit at index.
-template <typename W>
-void PrefetchBit(const W* map, size_t index) {
-  static constexpr size_t kIntBits = CHAR_BIT * sizeof(W);
-  absl::PrefetchToLocalCache(map + (index / kIntBits));
-}
-
-// Specialization for atomic types.
-template <typename W>
-void PrefetchBit(std::atomic<W>* map, size_t index) {
-  static constexpr size_t kIntBits = CHAR_BIT * sizeof(W);
-  absl::PrefetchToLocalCache(map + (index / kIntBits));
 }
 
 namespace internal {
@@ -223,12 +208,6 @@ class BasicBitmap {
   // others will be 0)
   Word HighOrderMapElementMask() const {
     return (size_ == 0) ? 0 : kAllOnesWord >> (-size_ & (kIntBits - 1));
-  }
-
-  // Prefetches the bit at index.
-  void Prefetch(size_type index) const {
-    ABSL_HARDENING_ASSERT(index < size_);
-    PrefetchBit(map_, index);
   }
 
   bool Get(size_type index) const {
