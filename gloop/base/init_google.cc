@@ -893,6 +893,49 @@ class FakeBaseClass {
 // Handle undefined pure virtual methods so that the last line in the
 // crash dump is more useful than simply "Received SIGABRT".
 extern "C" {
+#if defined(__x86_64__) || defined(__aarch64__)
+// Not super-documented, but in the gcc/clang runtime, we get the "this"
+// pointer in the first argument register when a virtual call hits
+// __cxa_pure_virtual(). Declare the exported __cxa_pure_virtual symbol with
+// its standard zero-argument signature so Universal CFI emits the matching
+// void(void) type hash, and call google_cxa_pure_virtual without clobbering
+// the incoming argument register while keeping __cxa_pure_virtual on the stack.
+__attribute__((visibility("hidden"), used)) void google_cxa_pure_virtual(
+    FakeBaseClass* f);
+
+extern void google_cxa_pure_virtual_thunk(void) __asm__("__cxa_pure_virtual")
+    ABSL_ATTRIBUTE_WEAK __attribute__((naked));
+void google_cxa_pure_virtual_thunk(void) {
+#if defined(__x86_64__)
+  __asm__(
+      "pushq %rbp\n"
+#if defined(__GCC_HAVE_DWARF2_CFI_ASM)
+      ".cfi_def_cfa_offset 16\n"
+      ".cfi_offset %rbp, -16\n"
+#endif
+      "movq %rsp, %rbp\n"
+#if defined(__GCC_HAVE_DWARF2_CFI_ASM)
+      ".cfi_def_cfa_register %rbp\n"
+#endif
+      "call google_cxa_pure_virtual\n"
+      "ud2\n");
+#elif defined(__aarch64__)
+  __asm__(
+      "stp x29, x30, [sp, #-16]!\n"
+#if defined(__GCC_HAVE_DWARF2_CFI_ASM)
+      ".cfi_def_cfa_offset 16\n"
+      ".cfi_offset x29, -16\n"
+      ".cfi_offset x30, -8\n"
+#endif
+      "mov x29, sp\n"
+#if defined(__GCC_HAVE_DWARF2_CFI_ASM)
+      ".cfi_def_cfa_register x29\n"
+#endif
+      "bl google_cxa_pure_virtual\n"
+      "brk #0\n");
+#endif
+}
+#else
 // Not super-documented, but in the gcc/clang runtime, we get the "this"
 // pointer as the first parameter to __cxa_pure_virtual(). Since the mangling
 // of __cxa_pure_virtual is C, we can use an asm label to emit our interceptor
@@ -902,6 +945,7 @@ extern "C" {
 // that type is irrelevant to its mangling due to being a C function).
 extern void google_cxa_pure_virtual(FakeBaseClass* f) __asm__(
     "__cxa_pure_virtual") ABSL_ATTRIBUTE_WEAK;
+#endif  // defined(__x86_64__) || defined(__aarch64__)
 void google_cxa_pure_virtual(FakeBaseClass* f) {
   char buf[128];
   const char* type_name = "(unknown)";
