@@ -35,6 +35,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -463,6 +464,237 @@ TEST_F(IntervalSetTest, IntervalSetUnion) {
   EXPECT_TRUE(Check(is, 12, 50, 70, 100, 200, 300, 400, 470, 600, 650, 670, 700,
                     830, 870, 1000, 1100, 1230, 1270, 1830, 1900, 2000, 2100,
                     2200, 2250, 2270));
+}
+
+template <typename T, typename Allocator>
+IntervalSet<T, Allocator> ReferenceUnion(const IntervalSet<T, Allocator>& a,
+                                         const IntervalSet<T, Allocator>& b) {
+  IntervalSet<T, Allocator> result = a;
+  for (const Interval<T>& interval : b) {
+    result.Add(interval);
+  }
+  return result;
+}
+
+template <typename T, typename Allocator>
+bool HasValidInvariants(const IntervalSet<T, Allocator>& set) {
+  auto prev = set.end();
+  for (auto it = set.begin(); it != set.end(); ++it) {
+    if (it->start() >= it->limit()) return false;
+    if (prev != set.end() && prev->limit() >= it->start()) return false;
+    prev = it;
+  }
+  return true;
+}
+
+TEST_F(IntervalSetTest, IntervalSetUnionEmptyAndIdentical) {
+  IntervalSet<int> empty;
+  empty.Union(empty);
+  EXPECT_THAT(empty, IsEmpty());
+
+  IntervalSet<int> other_empty;
+  empty.Union(other_empty);
+  EXPECT_THAT(empty, IsEmpty());
+
+  IntervalSet<int> from_empty;
+  from_empty.Union(is);
+  EXPECT_EQ(from_empty, is);
+
+  IntervalSet<int> copy = is;
+  copy.Union(empty);
+  EXPECT_EQ(copy, is);
+
+  const IntervalSet<int> identical = is;
+  copy.Union(identical);
+  EXPECT_EQ(copy, is);
+}
+
+TEST_F(IntervalSetTest, IntervalSetUnionDisjointAdjacentAndContained) {
+  // Disjoint append and prepend.
+  IntervalSet<int> append{{10, 20}, {30, 40}};
+  append.Union(IntervalSet<int>{{50, 60}, {70, 80}});
+  EXPECT_THAT(append,
+              ElementsAre(Interval<int>(10, 20), Interval<int>(30, 40),
+                          Interval<int>(50, 60), Interval<int>(70, 80)));
+
+  IntervalSet<int> prepend{{50, 60}, {70, 80}};
+  prepend.Union(IntervalSet<int>{{10, 20}, {30, 40}});
+  EXPECT_EQ(prepend, append);
+
+  // Adjacent append and prepend must coalesce rather than taking the disjoint
+  // append fast path.
+  IntervalSet<int> adj_append{{10, 20}, {30, 40}};
+  adj_append.Union(IntervalSet<int>{{40, 50}, {60, 70}});
+  EXPECT_THAT(adj_append,
+              ElementsAre(Interval<int>(10, 20), Interval<int>(30, 50),
+                          Interval<int>(60, 70)));
+
+  IntervalSet<int> adj_prepend{{40, 50}, {60, 70}};
+  adj_prepend.Union(IntervalSet<int>{{10, 20}, {30, 40}});
+  EXPECT_EQ(adj_prepend, adj_append);
+
+  // First interval extends the tail; remaining intervals append past the end.
+  IntervalSet<int> tail{{10, 20}, {30, 40}};
+  tail.Union(IntervalSet<int>{{35, 45}, {50, 60}, {70, 80}});
+  EXPECT_THAT(tail, ElementsAre(Interval<int>(10, 20), Interval<int>(30, 45),
+                                Interval<int>(50, 60), Interval<int>(70, 80)));
+
+  // Extending the low end of a wide interval leaves it overlapping subsequent
+  // intervals from `other`, including contained ones and a high-end extension.
+  IntervalSet<int> wide{{10, 100}};
+  wide.Union(IntervalSet<int>{{5, 20}, {30, 40}, {50, 60}, {95, 110}});
+  EXPECT_THAT(wide, ElementsAre(Interval<int>(5, 110)));
+
+  // Single interval subsuming the entire destination set.
+  IntervalSet<int> covered{{10, 20}, {30, 40}, {50, 60}};
+  covered.Union(IntervalSet<int>{{0, 100}});
+  EXPECT_THAT(covered, ElementsAre(Interval<int>(0, 100)));
+
+  // Source completely subsumed by the destination set.
+  IntervalSet<int> superset{{10, 50}, {60, 100}};
+  superset.Union(IntervalSet<int>{{10, 20}, {25, 35}, {40, 50}, {60, 100}});
+  EXPECT_THAT(superset,
+              ElementsAre(Interval<int>(10, 50), Interval<int>(60, 100)));
+}
+
+TEST_F(IntervalSetTest, IntervalSetUnionSingleIntervalCases) {
+  const IntervalSet<int> base{{10, 20}, {30, 40}, {50, 60}};
+  static constexpr int kPoints[] = {0,  5,  10, 15, 20, 25, 30, 35,
+                                    40, 45, 50, 55, 60, 65, 70};
+  for (int lo : kPoints) {
+    for (int hi : kPoints) {
+      if (lo >= hi) continue;
+      const IntervalSet<int> single{{lo, hi}};
+      const IntervalSet<int> expected = ReferenceUnion(base, single);
+
+      IntervalSet<int> forward = base;
+      forward.Union(single);
+      EXPECT_TRUE(HasValidInvariants(forward)) << "single=" << single;
+      EXPECT_EQ(forward, expected) << "single=" << single;
+
+      IntervalSet<int> reverse = single;
+      reverse.Union(base);
+      EXPECT_TRUE(HasValidInvariants(reverse)) << "single=" << single;
+      EXPECT_EQ(reverse, expected) << "single=" << single;
+    }
+  }
+}
+
+TEST_F(IntervalSetTest, IntervalSetUnionAlternatingChains) {
+  for (int n : {1, 2, 5, 50}) {
+    IntervalSet<int> adj_a;
+    IntervalSet<int> adj_b;
+    IntervalSet<int> ov_a;
+    IntervalSet<int> ov_b;
+    for (int i = 0; i < n; ++i) {
+      adj_a.Add(i * 4, i * 4 + 2);
+      adj_b.Add(i * 4 + 2, i * 4 + 4);
+      ov_a.Add(i * 6, i * 6 + 4);
+      ov_b.Add(i * 6 + 3, i * 6 + 7);
+    }
+    const Interval<int> expected_adj(0, n * 4);
+    const Interval<int> expected_ov(0, (n - 1) * 6 + 7);
+
+    IntervalSet<int> adj_ab = adj_a;
+    adj_ab.Union(adj_b);
+    EXPECT_THAT(adj_ab, ElementsAre(expected_adj));
+    IntervalSet<int> adj_ba = adj_b;
+    adj_ba.Union(adj_a);
+    EXPECT_THAT(adj_ba, ElementsAre(expected_adj));
+
+    IntervalSet<int> ov_ab = ov_a;
+    ov_ab.Union(ov_b);
+    EXPECT_THAT(ov_ab, ElementsAre(expected_ov));
+    IntervalSet<int> ov_ba = ov_b;
+    ov_ba.Union(ov_a);
+    EXPECT_THAT(ov_ba, ElementsAre(expected_ov));
+  }
+}
+
+TEST_F(IntervalSetTest, IntervalSetUnionLookupThresholdAndRandomized) {
+  std::minstd_rand bit_gen(12345);  // Deterministic RNG.
+
+  // Exercise sizes on both sides of the sparse-lookup threshold (size() / 16).
+  for (int n : {0, 1, 15, 16, 17, 32, 64, 200}) {
+    IntervalSet<int> a;
+    for (int i = 0; i < n; ++i) {
+      a.Add(i * 10, i * 10 + 4);
+    }
+    const int span = std::max(20, n * 10 + 40);
+    for (int m : {0, 1, 2, 3, 4, 5, 12, 13, 40}) {
+      for (int trial = 0; trial < 5; ++trial) {
+        IntervalSet<int> b;
+        for (int j = 0; j < m; ++j) {
+          const int lo = absl::Uniform(bit_gen, -20, span);
+          b.Add(lo, lo + absl::Uniform(bit_gen, 1, 36));
+        }
+        IntervalSet<int> got = a;
+        got.Union(b);
+        EXPECT_TRUE(HasValidInvariants(got)) << "a=" << a << " b=" << b;
+        EXPECT_EQ(got, ReferenceUnion(a, b)) << "a=" << a << " b=" << b;
+      }
+    }
+  }
+
+  // Randomized integer sets across dense and sparse domains.
+  static constexpr int kDomains[] = {10, 30, 150, 1000, 50000};
+  for (int trial = 0; trial < 1000; ++trial) {
+    const int domain = kDomains[trial % 5];
+    const int max_len = std::max(3, domain / 10);
+    const int count_a = absl::Uniform(bit_gen, 0, 100);
+    const int count_b = absl::Uniform(bit_gen, 0, trial % 3 == 0 ? 5 : 100);
+    IntervalSet<int> a;
+    IntervalSet<int> b;
+    for (int i = 0; i < count_a; ++i) {
+      const int lo = absl::Uniform(bit_gen, 0, domain);
+      a.Add(lo, lo + absl::Uniform(bit_gen, 1, max_len));
+    }
+    for (int i = 0; i < count_b; ++i) {
+      const int lo = absl::Uniform(bit_gen, 0, domain);
+      b.Add(lo, lo + absl::Uniform(bit_gen, 1, max_len));
+    }
+    IntervalSet<int> got = a;
+    got.Union(b);
+    EXPECT_TRUE(HasValidInvariants(got)) << "a=" << a << " b=" << b;
+    EXPECT_EQ(got, ReferenceUnion(a, b)) << "a=" << a << " b=" << b;
+  }
+
+  // Randomized short and heap-allocated strings with shared prefixes and
+  // embedded NUL bytes.
+  static constexpr char kAlphabet[] = {'\0', '0', '1', 'a', 'b'};
+  auto make_string = [&]() {
+    std::string s = absl::Uniform(bit_gen, 0, 2) == 0
+                        ? "pfx_"
+                        : "long_shared_prefix_0123456789_";
+    const int suffix_len = absl::Uniform(bit_gen, 0, 5);
+    for (int i = 0; i < suffix_len; ++i) {
+      s.push_back(
+          kAlphabet[absl::Uniform<size_t>(bit_gen, 0, sizeof(kAlphabet))]);
+    }
+    return s;
+  };
+  for (int trial = 0; trial < 300; ++trial) {
+    const int count_a = absl::Uniform(bit_gen, 0, 60);
+    const int count_b = absl::Uniform(bit_gen, 0, trial % 3 == 0 ? 4 : 60);
+    IntervalSet<std::string> a;
+    IntervalSet<std::string> b;
+    for (int i = 0; i < count_a; ++i) {
+      std::string s1 = make_string();
+      std::string s2 = make_string();
+      if (s1 > s2) std::swap(s1, s2);
+      a.Add(s1, s2);
+    }
+    for (int i = 0; i < count_b; ++i) {
+      std::string s1 = make_string();
+      std::string s2 = make_string();
+      if (s1 > s2) std::swap(s1, s2);
+      b.Add(s1, s2);
+    }
+    IntervalSet<std::string> got = a;
+    got.Union(b);
+    EXPECT_TRUE(HasValidInvariants(got));
+    EXPECT_EQ(got, ReferenceUnion(a, b));
+  }
 }
 
 TEST_F(IntervalSetTest, FreeIntervalSetUnion) {
@@ -1610,6 +1842,130 @@ TEST_F(IntervalSetAllocatorTest, WrongAllocator) {
       i.Intersects(IntervalSet<int, std::allocator<Interval<bool>>>({{3, 6}})));
   EXPECT_FALSE(
       i.Intersects(IntervalSet<int, std::allocator<Interval<bool>>>({{3, 5}})));
+}
+
+struct TaggedAllocatorState {
+  static constexpr int kMaxIds = 4;
+  static int next_id;
+  static size_t allocations[kMaxIds];
+  static size_t live_bytes[kMaxIds];
+
+  static void Reset() {
+    next_id = 0;
+    for (int i = 0; i < kMaxIds; ++i) {
+      allocations[i] = 0;
+      live_bytes[i] = 0;
+    }
+  }
+};
+
+int TaggedAllocatorState::next_id = 0;
+size_t TaggedAllocatorState::allocations[TaggedAllocatorState::kMaxIds] = {};
+size_t TaggedAllocatorState::live_bytes[TaggedAllocatorState::kMaxIds] = {};
+
+// Stateful allocator with POCCA enabled so tests can verify that Union()
+// allocates through the destination's allocator rather than adopting `other`'s.
+template <typename T>
+class TaggedAllocator {
+ public:
+  using value_type = T;
+  using propagate_on_container_copy_assignment = std::true_type;
+  using is_always_equal = std::false_type;
+
+  TaggedAllocator() noexcept : id_(TaggedAllocatorState::next_id) {}
+
+  template <typename U>
+  TaggedAllocator(const TaggedAllocator<U>& other) noexcept  // NOLINT
+      : id_(other.id()) {}
+
+  T* allocate(size_t n) {
+    ++TaggedAllocatorState::allocations[id_];
+    TaggedAllocatorState::live_bytes[id_] += n * sizeof(T);
+    return std::allocator<T>().allocate(n);
+  }
+
+  void deallocate(T* p, size_t n) noexcept {
+    TaggedAllocatorState::live_bytes[id_] -= n * sizeof(T);
+    std::allocator<T>().deallocate(p, n);
+  }
+
+  int id() const noexcept { return id_; }
+
+ private:
+  int id_;
+};
+
+template <typename T, typename U>
+bool operator==(const TaggedAllocator<T>& a,
+                const TaggedAllocator<U>& b) noexcept {
+  return a.id() == b.id();
+}
+
+template <typename T, typename U>
+bool operator!=(const TaggedAllocator<T>& a,
+                const TaggedAllocator<U>& b) noexcept {
+  return !(a == b);
+}
+
+TEST_F(IntervalSetAllocatorTest, UnionPreservesAllocator) {
+  using TaggedSet = IntervalSet<int, TaggedAllocator<Interval<int>>>;
+  TaggedAllocatorState::Reset();
+
+  {
+    TaggedAllocatorState::next_id = 0;
+    TaggedSet src;
+    for (int i = 0; i < 40; ++i) {
+      src.Add(i * 10, i * 10 + 4);
+    }
+    const size_t src_allocs = TaggedAllocatorState::allocations[0];
+    EXPECT_GT(src_allocs, size_t{0});
+
+    // Empty destination fast path must keep `dst`'s allocator.
+    TaggedAllocatorState::next_id = 1;
+    TaggedSet dst;
+    dst.Union(src);
+    EXPECT_EQ(dst, src);
+    EXPECT_EQ(TaggedAllocatorState::allocations[0], src_allocs);
+    EXPECT_GT(TaggedAllocatorState::allocations[1], size_t{0});
+
+    // Subsumed union performs no allocations.
+    const size_t dst_allocs_after_init = TaggedAllocatorState::allocations[1];
+    dst.Union(src);
+    EXPECT_EQ(TaggedAllocatorState::allocations[1], dst_allocs_after_init);
+
+    // Disjoint append fast path.
+    TaggedAllocatorState::next_id = 2;
+    TaggedSet appended;
+    for (int i = 40; i < 80; ++i) {
+      appended.Add(i * 10, i * 10 + 4);
+    }
+    const size_t appended_allocs = TaggedAllocatorState::allocations[2];
+    dst.Union(appended);
+    EXPECT_EQ(dst.size(), size_t{80});
+    EXPECT_EQ(TaggedAllocatorState::allocations[2], appended_allocs);
+
+    // Both the linear merge path and the sparse-lookup path.
+    TaggedAllocatorState::next_id = 3;
+    TaggedSet interleaved;
+    for (int i = 0; i < 40; ++i) {
+      interleaved.Add(i * 10 + 3, i * 10 + 7);
+      interleaved.Add((i + 40) * 10 + 5, (i + 40) * 10 + 7);
+    }
+    TaggedSet single{{-10, -5}};
+    const size_t other_allocs = TaggedAllocatorState::allocations[3];
+    const size_t dst_allocs_before_merge = TaggedAllocatorState::allocations[1];
+    dst.Union(interleaved);
+    dst.Union(single);
+    EXPECT_EQ(dst.size(), size_t{121});
+    EXPECT_TRUE(HasValidInvariants(dst));
+    EXPECT_GT(TaggedAllocatorState::allocations[1], dst_allocs_before_merge);
+    EXPECT_EQ(TaggedAllocatorState::allocations[3], other_allocs);
+    EXPECT_EQ(TaggedAllocatorState::allocations[0], src_allocs);
+  }
+
+  for (int i = 0; i < TaggedAllocatorState::kMaxIds; ++i) {
+    EXPECT_EQ(TaggedAllocatorState::live_bytes[i], size_t{0}) << "id=" << i;
+  }
 }
 
 template <typename TFactory>
