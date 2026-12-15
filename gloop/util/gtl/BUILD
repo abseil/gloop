@@ -757,6 +757,7 @@ cc_library(
     hdrs = ["unique_array.h"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:hardening",
         "@abseil-cpp//absl/base:nullability",

@@ -35,6 +35,7 @@
 #include "absl/base/internal/hardening.h"
 #include "absl/base/macros.h"
 #include "absl/base/nullability.h"
+#include "absl/base/options.h"
 #include "absl/strings/str_format.h"
 #include "tcmalloc/malloc_extension.h"
 
@@ -273,7 +274,11 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // is out of bounds and Abseil hardening is enabled.
   T& operator[](size_t idx) const ABSL_ATTRIBUTE_LIFETIME_BOUND {
     absl::base_internal::HardeningAssertLT(idx, size());
+#if !defined(NDEBUG) || ABSL_OPTION_HARDENED == 1 || ABSL_OPTION_HARDENED == 2
+    return data_.get()[idx];
+#else
     return data_[idx];
+#endif
   }
 
   // Returns the number of the elements in the owned allocation.

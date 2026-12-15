@@ -410,6 +410,19 @@ TEST(UniqueArrayTest, HardenedIndexing) {
   auto buffer = MakeUniqueArray<int>(kArraySize);
   EXPECT_DEATH([[maybe_unused]] int result = buffer[kArraySize], "");
 #endif
+// NOLINTBEGIN(misc-include-cleaner)
+#if !defined(NDEBUG) || ABSL_OPTION_HARDENED ||               \
+    (defined(_LIBCPP_HARDENING_MODE) &&                       \
+     _LIBCPP_HARDENING_MODE != _LIBCPP_HARDENING_MODE_NONE && \
+     (defined(_LIBCPP_ABI_ITANIUM) ||                         \
+      defined(_LIBCPP_ABI_ITANIUM_WITH_ARM_DIFFERENCES)))
+  auto non_trivial_buffer = MakeUniqueArray<std::vector<int>>(kArraySize);
+  non_trivial_buffer[kArraySize - 1].push_back(42);
+  EXPECT_THAT(non_trivial_buffer[kArraySize - 1], ElementsAre(42));
+  EXPECT_DEATH([[maybe_unused]] auto& result = non_trivial_buffer[kArraySize],
+               "");
+#endif
+  // NOLINTEND(misc-include-cleaner)
 }
 
 TEST(UniqueArrayTest, SupportsArrayWithKnownBoundAsElement) {
