@@ -41,6 +41,7 @@
 #include "benchmark/benchmark.h"
 #include "fuzztest/fuzztest.h"
 #include "gloop/strings/bytestream.h"
+#include "gloop/strings/join.h"
 #include "gloop/strings/split.h"
 #include "gloop/util/gtl/unique_array.h"
 #include "gmock/gmock.h"
@@ -642,6 +643,16 @@ TEST(ParserTest, TrailingEmptyFieldNoNewline) {
   EXPECT_THAT(rec.fields(),
               ElementsAre("owner", "job_x", "0", "100.0000", "0.0000", "0.0000",
                           "1000", "10", "100", "PENDING,RUN", ""));
+}
+
+TEST(ParserTest, JoinCSVLineAndParseLinePlayNiceWithWeirdDelimiter) {
+  const std::vector<std::string> message = {"Hello", "world!"};
+  std::string line;
+  strings::JoinCSVLineWithDelimiter(message, 'l', &line);
+
+  Record rec = ParseLine(line, 'l');
+  EXPECT_THAT(rec.status(), IsOk());
+  EXPECT_THAT(rec.fields(), ElementsAreArray(message));
 }
 
 static std::string CreateBMInput(int len) {

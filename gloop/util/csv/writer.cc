@@ -25,6 +25,7 @@
 
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+#include "gloop/strings/bytestream.h"
 
 namespace util {
 namespace csv {

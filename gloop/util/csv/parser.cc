@@ -40,7 +40,6 @@ enum ParseState {
   IN_QUOTED_FIELD,
   QUOTED_QUOTE,
   QUOTED_BACKSLASH_ESCAPE,
-  ERROR,
   END_OF_RECORD
 };
 
@@ -74,7 +73,7 @@ void Parser::Advance() {
 
   record_ = Record(record_count_++);
 
-  while (state != ERROR && state != END_OF_RECORD) {
+  while (state != END_OF_RECORD) {
     // If the following conditional is met, that indicates an EOF condition.
     if (current_str_.empty() && !PopulateCurrentString()) {
       // We add the last remaining field if it is non-empty, or we already have
@@ -179,19 +178,8 @@ void Parser::Advance() {
         }
         break;
 
-      case ERROR:
       case END_OF_RECORD:
         break;  // We won't ever hit this, but it is here for completeness.
-    }
-
-    if (state == ERROR) {
-      // In the event of an error, we read to the end of the line (or EOF).
-      while (!(next_char == '\n' || next_char == '\r')) {
-        if (current_str_.empty() && !PopulateCurrentString()) break;
-
-        next_char = current_str_[0];
-        current_str_.remove_prefix(1);
-      }
     }
   }
 }
