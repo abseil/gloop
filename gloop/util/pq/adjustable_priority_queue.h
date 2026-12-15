@@ -39,6 +39,8 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_PQ_ADJUSTABLE_PRIORITY_QUEUE_H__
 #define THIRD_PARTY_GLOOP_UTIL_PQ_ADJUSTABLE_PRIORITY_QUEUE_H__
 
+#include <sys/types.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <functional>

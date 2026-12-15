@@ -17,13 +17,29 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
     name = "adjustable-heap",
     hdrs = ["adjustable-heap.h"],
     deps = ["//gloop:enforce_gloop_support"],
+)
+
+cc_test(
+    name = "adjustable-heap_test",
+    srcs = ["adjustable-heap_test.cc"],
+    deps = [
+        ":adjustable-heap",
+        "//gloop:gloop_test_main",
+        "//gloop/util/random:acmrandom",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/random",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
 )
 
 cc_library(
@@ -52,20 +68,6 @@ cc_test(
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/random",
         "@abseil-cpp//absl/strings",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_test(
-    name = "adjustable-heap_test",
-    srcs = ["adjustable-heap_test.cc"],
-    deps = [
-        ":adjustable-heap",
-        "//gloop:gloop_test_main",
-        "//gloop/util/random:acmrandom",
-        "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/random",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],
