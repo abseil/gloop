@@ -18,7 +18,9 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-// This file just imports the castops header to verify that none of the
-// functions defined in it violate the one definition rule (it is linked into
-// the castops_test target along with another cc file that imports the same
-// header).
+// Intentionally contains only this #include (no test code): castops_test links
+// this translation unit alongside castops_test.cc, which also includes
+// castops.h, so any non-inline/non-template function defined in castops.h
+// triggers a duplicate-symbol ODR link failure. Keep the IWYU pragma so
+// IncludeCleaner does not strip this include again.
+#include "gloop/util/floatops/castops.h"  // IWYU pragma: keep

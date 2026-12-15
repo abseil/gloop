@@ -20,8 +20,9 @@
 
 #include "gloop/util/floatops/castops.h"
 
+#include <stdint.h>
+
 #include <cmath>
-#include <cstdint>
 #include <limits>
 
 #include "absl/numeric/int128.h"

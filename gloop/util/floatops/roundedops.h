@@ -24,8 +24,10 @@
 #include <fenv.h>
 
 #include <cmath>
+#include <type_traits>
 
 #include "absl/base/config.h"
+#include "absl/log/check.h"  // IWYU pragma: keep
 
 namespace util {
 namespace floatops {
