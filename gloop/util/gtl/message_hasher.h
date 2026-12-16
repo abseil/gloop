@@ -77,6 +77,7 @@
 #include <ext/hash_map>
 #pragma clang diagnostic pop
 #include <string>
+#include <utility>
 
 #include "absl/base/attributes.h"
 #include "absl/base/macros.h"
@@ -201,9 +202,13 @@ class OpaquePbHashKey {
   friend H AbslHashValue(H h, const OpaquePbHashKey& key) {
     return H::combine(std::move(h), key.cached_hash_);
   }
+  // Compare cached_hash_ first as a fast-path short-circuit (mainly helping
+  // compound keys and direct == on equal-length unequal keys); cached_hash_ is
+  // invariant after construction.
   friend bool operator==(const OpaquePbHashKey& lhs,
                          const OpaquePbHashKey& rhs) {
-    return lhs.serialized_ == rhs.serialized_;
+    return lhs.cached_hash_ == rhs.cached_hash_ &&
+           lhs.serialized_ == rhs.serialized_;
   }
 
  private:
