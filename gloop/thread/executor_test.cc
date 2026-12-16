@@ -556,7 +556,6 @@ TEST_P(AddCancellableTest, ExecutorDeletesWithoutRunning) {
   auto executor = std::make_unique<NonExecutingExecutor>();
 
   static constexpr int kNumCallbacks = 1000;
-  std::vector<std::unique_ptr<bool>> destructors_called;
   std::vector<ExecutorHandle> handles(kNumCallbacks);
   for (int i = 0; i < kNumCallbacks; ++i) {
     AddCancellableHelper(
