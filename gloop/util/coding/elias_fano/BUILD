@@ -85,6 +85,7 @@ cc_library(
     hdrs = ["nthbit.h"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:cpu_detect",
         "@abseil-cpp//absl/log:check",
