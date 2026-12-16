@@ -762,8 +762,42 @@ bool IntervalSet<T, Allocator>::IsDisjoint(
 
 template <typename T, typename Allocator>
 void IntervalSet<T, Allocator>::Union(const IntervalSet& other) {
-  intervals_.insert(other.begin(), other.end());
-  Compact(intervals_.begin(), [](const Interval<T>&) { return true; });
+  if (this == &other || other.empty()) return;
+  if (empty() || intervals_.rbegin()->limit() < other.begin()->start()) {
+    intervals_.insert(other.begin(), other.end());
+    return;
+  }
+  // Switch from a linear cursor walk to per-interval lookup for sparse inputs.
+  const bool use_lookup = other.size() <= size() / 16;
+  const_iterator mine =
+      use_lookup ? intervals_.end() : FindIntersectionCandidate(other);
+  for (const Interval<T>& interval : other) {
+    if (use_lookup) mine = FindIntersectionCandidate(interval);
+    while (mine != intervals_.end() && mine->limit() < interval.start()) {
+      ++mine;
+    }
+    if (mine == intervals_.end() || interval.limit() < mine->start()) {
+      mine = std::next(intervals_.insert(mine, interval));
+      continue;
+    }
+    if (mine->start() <= interval.start() &&
+        interval.limit() <= mine->limit()) {
+      continue;
+    }
+    const_iterator first = mine;
+    const_iterator last = mine++;
+    while (mine != intervals_.end() && mine->start() <= interval.limit()) {
+      last = mine++;
+    }
+    // Keep `mine` on `merged` only if it extends past `interval`; otherwise the
+    // next interval in `other` is strictly after `merged.limit()`.
+    const bool keep_merged = interval.limit() < last->limit();
+    Interval<T> merged(std::min(first->start(), interval.start()),
+                       keep_merged ? last->limit() : interval.limit());
+    mine = intervals_.erase(first, mine);
+    mine = intervals_.insert(mine, std::move(merged));
+    if (!keep_merged) ++mine;
+  }
 }
 
 template <typename T, typename Allocator>
@@ -1001,9 +1035,9 @@ std::string IntervalSet<T, Allocator>::ToString() const {
 
 // This method compacts the IntervalSet, merging pairs of overlapping intervals
 // into a single interval. In the steady state, the IntervalSet does not contain
-// any such pairs. However, the way the Union() and Add() methods work is to
-// temporarily put the IntervalSet into such a state and then to call Compact()
-// to "fix it up" so that it is no longer in that state.
+// any such pairs. However, the way the Add() method works is to temporarily put
+// the IntervalSet into such a state and then to call Compact() to "fix it up"
+// so that it is no longer in that state.
 //
 // Compact() needs the interval set to allow two intervals [a,b) and [a,c)
 // (having the same start() but different limit()) to briefly coexist in the set
