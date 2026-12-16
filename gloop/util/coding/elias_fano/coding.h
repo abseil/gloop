@@ -790,6 +790,19 @@ class Decoder {
     uint64_t x = (one ? LittleEndian::Load64(&high_[byte_idx])
                       : ~LittleEndian::Load64(&high_[byte_idx])) >>
                  (hint_pos.value() % 8);
+    if (const uint64_t p = nthbit_internal::TryDepositNthbit(x, rank);
+        ABSL_PREDICT_TRUE(p != 0)) {
+      const BitPos pos{base_bit + absl::countr_zero(p)};
+      if (!next) return {pos, BitPos{0}};
+      // Mask bits strictly above single-bit mask `p = 1ULL << k` (0 <= k <=
+      // 63): for k < 63, `p + p = 1ULL << (k + 1)`, and unsigned
+      // two's-complement negation `0 - (p + p)` sets bits [k + 1, 63] and
+      // clears bits [0, k]; for k == 63 (`p == 1ULL << 63`), `p + p` wraps
+      // modulo 2^64 to 0 so `0 - 0 == 0` (no higher bits remain in this word).
+      const uint64_t after = x & (uint64_t{0} - (p + p));
+      if (after != 0) return {pos, BitPos{base_bit + absl::countr_zero(after)}};
+      return {pos, FindNextSetBitSlow(byte_idx, one)};
+    }
     for (uint32_t cnt = absl::popcount(x); ABSL_PREDICT_FALSE(cnt <= rank);
          cnt = absl::popcount(x)) {
       byte_idx += 8;
@@ -1151,15 +1164,20 @@ class ForwardDecoder {
       rank += pos_in_block;
       block_ = ~block_;
     }
-    uint32_t cnt = absl::popcount(block_);
-    while (cnt <= rank) {
-      i += 8;
-      rank -= cnt;
-      block_ = one ? LittleEndian::Load64(&high_[i])
-                   : ~LittleEndian::Load64(&high_[i]);
-      cnt = absl::popcount(block_);
+    if (const uint64_t p = nthbit_internal::TryDepositNthbit(block_, rank);
+        ABSL_PREDICT_TRUE(p != 0)) {
+      pos_in_block = absl::countr_zero(p);
+    } else {
+      uint32_t cnt = absl::popcount(block_);
+      while (cnt <= rank) {
+        i += 8;
+        rank -= cnt;
+        block_ = one ? LittleEndian::Load64(&high_[i])
+                     : ~LittleEndian::Load64(&high_[i]);
+        cnt = absl::popcount(block_);
+      }
+      pos_in_block = Nthbit(block_, rank);
     }
-    pos_in_block = Nthbit(block_, rank);
     if (!one) block_ = ~block_;
     block_ = (block_ >> pos_in_block) << pos_in_block;
     if (!one) ScanForNextOne(i);

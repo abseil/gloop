@@ -26,6 +26,11 @@
 #include "absl/log/check.h"
 #include "absl/numeric/bits.h"
 
+#if defined(ELIAS_FANO_INTERNAL_HAVE_ARM_SVE2_BDEP)
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
+
 namespace elias_fano {
 namespace nthbit_internal {
 
@@ -47,6 +52,11 @@ const bool kUseFastPath = []() {
   }
 }();
 // NOLINTEND(abseil-no-internal-dependencies)
+#elif defined(ELIAS_FANO_INTERNAL_HAVE_ARM_SVE2_BDEP)
+const bool kUseFastPath =
+    (getauxval(AT_HWCAP) & HWCAP_SVE) != 0 &&
+    (getauxval(AT_HWCAP2) & (HWCAP2_SVE2 | HWCAP2_SVEBITPERM)) ==
+        (HWCAP2_SVE2 | HWCAP2_SVEBITPERM);
 #endif
 
 namespace {

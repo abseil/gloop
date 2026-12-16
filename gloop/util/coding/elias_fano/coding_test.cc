@@ -240,6 +240,8 @@ void TestIteration(absl::Span<const char> mem,
   }
 }
 
+constexpr size_t kJumpStrides[] = {2, 7, 63, 70};
+
 void CheckOneIndexOps(absl::Span<const char> mem,
                       absl::Span<const uint64_t> values) {
   auto dec = Decoder::Make(mem);
@@ -274,8 +276,22 @@ void CheckOneIndexOps(absl::Span<const char> mem,
     fdec->AdvanceToIndex(i);
     EXPECT_EQ(fdec->value(), values[i]);
   }
-  if (!values.empty()) fdec->Next();
+  if (values.empty()) {
+    EXPECT_TRUE(fdec->done());
+    return;
+  }
+  fdec->Next();
   EXPECT_TRUE(fdec->done());
+
+  // Multi-stride jumps bypass the distance == 1 Next() shortcut to exercise
+  // ForwardDecoder::BroadWordSearch (both TryDepositNthbit and rank >= 64).
+  for (size_t stride : kJumpStrides) {
+    fdec->Reset();
+    for (size_t i = 0; i < values.size(); i += stride) {
+      fdec->AdvanceToIndex(i);
+      EXPECT_EQ(fdec->value(), values[i]);
+    }
+  }
 }
 
 template <typename Int>
@@ -336,6 +352,33 @@ void CheckZeroIndexOps(absl::Span<const char> mem,
   queries32.push_back(std::numeric_limits<uint32_t>::max());
   CheckUpperBounds(*dec, values, queries64);
   CheckUpperBounds(*dec, values, queries32);
+
+  if (values.empty()) return;
+  auto jump_fdec = ForwardDecoder::Make(mem);
+  ABSL_ASSERT_OK(jump_fdec);
+  for (size_t stride : kJumpStrides) {
+    jump_fdec->Reset();
+    for (size_t idx = 0; idx < values.size(); idx += stride) {
+      const uint64_t q = values[idx];
+      jump_fdec->AdvanceToValue(q);
+      ASSERT_FALSE(jump_fdec->done());
+      EXPECT_EQ(jump_fdec->value(), q);
+      EXPECT_EQ(jump_fdec->index(),
+                static_cast<uint32_t>(absl::c_lower_bound(values, q) -
+                                      values.begin()));
+      if (idx + 1 < values.size() && values[idx] < values[idx + 1]) {
+        const uint64_t mid = values[idx] + 1;
+        jump_fdec->AdvanceToValue(mid);
+        ASSERT_FALSE(jump_fdec->done());
+        EXPECT_EQ(jump_fdec->value(), values[idx + 1]);
+        EXPECT_EQ(jump_fdec->index(), idx + 1);
+      }
+    }
+    if (values.back() < std::numeric_limits<uint64_t>::max()) {
+      jump_fdec->AdvanceToValue(values.back() + 1);
+      EXPECT_TRUE(jump_fdec->done());
+    }
+  }
 }
 
 void CheckBulkOps(absl::Span<const char> mem, absl::Span<const uint64_t> values,
@@ -421,6 +464,21 @@ TEST(CodingTest, CutAtWord) {
   // is high(64) + 30 = 32 + 30 = 62.
   Roundtrip({0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
              16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 64, 65});
+  // N = 33, max_value = 66 => l = 1; bit 63 sits at the top of word 0 while the
+  // next bit (high(66) + 32 = 65) lies in word 1, pinning `p == 1ULL << 63`
+  // with `next == true`.
+  Roundtrip({0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
+             17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 64, 65, 66});
+}
+
+TEST(CodingTest, ForwardDecoderMultiStride) {
+  // N = 200, max_value = 200 => l = 0 (alternating 0/1 bits starting with 0).
+  // Deterministically covers ForwardDecoder::BroadWordSearch with rank >= 64
+  // for both one == true (mixed bits, stride 70) and one == false (including
+  // distance = 5 + pos_in_block = 59 == 64 at stride 7, idx = 35).
+  std::vector<uint64_t> values(200);
+  absl::c_iota(values, 1);
+  Roundtrip(std::move(values));
 }
 
 TEST(CodingTest, Sparse) {
