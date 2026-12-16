@@ -863,10 +863,7 @@ cc_library(
     name = "port",
     hdrs = ["port.h"],
     visibility = ["//visibility:public"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-    ],
+    deps = ["//gloop:enforce_gloop_support"],
 )
 
 cc_test(

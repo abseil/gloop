@@ -27,6 +27,32 @@
 
 #include "gloop/base/port.h"
 
+// Exercise HASH_NAMESPACE* before including gunit.h, which transitively
+// includes absl/base/port.h and redefines these macros.
+HASH_NAMESPACE_DECLARATION_START
+struct PortTestHashNamespaceTag {
+  static constexpr int Value() { return 42; }
+};
+HASH_NAMESPACE_DECLARATION_END
+
+namespace port_test {
+inline int CheckHashNamespaceFromGloopPort() {
+#if !defined(__wasi__) && \
+    (defined(_MSC_VER) || defined(__GNUC__) || defined(__APPLE__))
+  int value = ::HASH_NAMESPACE::PortTestHashNamespaceTag::Value();
+#if defined(_MSC_VER) && !defined(_LIBCPP_VERSION)
+  ::HASH_NAMESPACE::hash<int> hasher;
+  if (hasher(value) != hasher(value)) return -1;
+#endif
+  return value;
+#elif defined(HASH_NAMESPACE)
+  return ::HASH_NAMESPACE::PortTestHashNamespaceTag::Value();
+#else
+  return ::PortTestHashNamespaceTag::Value();
+#endif
+}
+}  // namespace port_test
+
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -242,6 +268,10 @@ TEST(PortTest, TestSizedDelete) {
     ASSERT_TRUE(p != nullptr);
     ::operator delete(p, size);
   }
+}
+
+TEST(PortTest, TestHashNamespace) {
+  EXPECT_EQ(CheckHashNamespaceFromGloopPort(), 42);
 }
 
 }  // namespace port_test
