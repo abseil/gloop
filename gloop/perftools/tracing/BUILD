@@ -443,17 +443,17 @@ cc_library(
     hdrs = ["tracing.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":trace_event_listener",
         ":trace_source_location",
         ":tracing_base",
         ":tracing_core",
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
     ],
     implementation_deps = [
         ":sync_context",
+        ":trace_event_listener",
+        "@abseil-cpp//absl/base:no_destructor",
     ],
 )
 

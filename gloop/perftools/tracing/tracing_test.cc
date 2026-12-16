@@ -89,6 +89,7 @@ TEST(TracingApiTest, Inactive) {
   wait1.SetBarrierId(kNoBarrierId);
   wait1.SetBarrierId(BarrierId{1245});
   wait1.SetBarrierId(&wait1);
+  wait1.ClearBarrierId();
   TraceSignal(kNoBarrierId);
   TraceSignal(BarrierId{1245});
   TraceSignal(BarrierId{1245}, "12345");
@@ -189,6 +190,17 @@ TEST(TracingApiTest, ScopedWaitWithObject) {
   int id2 = 0;
   wait.SetBarrierId(&id2);
   EXPECT_CALL(mock, OnTraceContinue(ToBarrierId(&id2)));
+}
+
+TEST(TracingApiTest, ScopedWaitClearBarrierId) {
+  InSequence in_sequence;
+  StrictMock<MockTraceEventListener> mock;
+  WithListener with(&mock);
+
+  EXPECT_CALL(mock, OnTraceWait(BarrierId{1234}, Eq("Wait wait")));
+  TraceScopedWait wait(BarrierId(1234), "Wait wait");
+  wait.ClearBarrierId();
+  EXPECT_CALL(mock, OnTraceContinue(kNoBarrierId));
 }
 
 TEST(TracingApiTest, Signal) {

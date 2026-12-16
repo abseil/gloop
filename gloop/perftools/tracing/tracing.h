@@ -67,6 +67,9 @@ class TraceScopedWait {
   void SetBarrierId(BarrierId barrier_id);
   void SetBarrierId(const void* object);
 
+  // Clears the barrier id to `kNoBarrierId` (e.g., when a wait times out).
+  void ClearBarrierId();
+
   ~TraceScopedWait();
 
  private:
@@ -237,6 +240,8 @@ inline void TraceScopedWait::SetBarrierId(BarrierId barrier_id) {
 inline void TraceScopedWait::SetBarrierId(const void* object) {
   barrier_id_ = ToBarrierId(object);
 }
+
+inline void TraceScopedWait::ClearBarrierId() { barrier_id_ = kNoBarrierId; }
 
 inline void TraceSignal(BarrierId barrier_id, StringRef label) {
   core::TraceSignal(barrier_id, label);
