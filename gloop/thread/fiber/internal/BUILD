@@ -17,6 +17,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
     features = ["header_modules"],
 )
@@ -31,23 +32,27 @@ cc_library(
         "//thread/fiber/internal:__subpackages__",
     ],
     deps = [
-        ":fiber_thread_options",
         ":fiber_thread_pool",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:static_threadlocal",
         "//gloop/base/scheduling",
         "//gloop/base/scheduling:domain_thread_assignment_callback_accessor",
-        "//gloop/base/scheduling:low-level-support",
-        "//gloop/thread",
         "//gloop/thread:wait_state",
-        "//gloop/thread/fiber:fiber-internal",
         "@abseil-cpp//absl/base",
+        "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:raw_logging_internal",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/synchronization:kernel_timeout_internal",
+    ],
+    implementation_deps = [
+        ":fiber_thread_options",
+        "//gloop/base:static_threadlocal",
+        "//gloop/base/scheduling:low-level-support",
+        "//gloop/thread",
+        "//gloop/thread/fiber:fiber-internal",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/numeric:bits",
         "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/synchronization:kernel_timeout_internal",
     ],
 )
 
@@ -75,18 +80,18 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "//gloop/base:spinlock",
         "//gloop/base/scheduling",
-        "//gloop/base/scheduling:scheduling_mode",
         "//gloop/thread",
-        "//gloop/thread:wait_state",
-        "//gloop/thread/fiber:channel",
-        "//gloop/thread/fiber:scheduler_types",
         "//gloop/util/gtl:intrusive_list",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+    ],
+    implementation_deps = [
+        "//gloop/thread:wait_state",
         "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/synchronization",
-        "@abseil-cpp//absl/time",
     ],
 )
 

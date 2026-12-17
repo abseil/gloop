@@ -20,8 +20,6 @@
 
 #include "gloop/thread/fiber/internal/fiber-domain-support.h"
 
-#include <signal.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -111,9 +109,8 @@ int StackSizeClass(base::scheduling::Schedulable* schedulable,
         0, default_stack_size);
 
   size_t requested_stack_size =
-      reinterpret_cast<thread::Fiber*>(schedulable->managed_arg())
-          ->options()
-          .GetStackSize();
+      thread::internal::FiberHelpers::GetRequestedStackSize(
+          reinterpret_cast<const thread::Fiber*>(schedulable->managed_arg()));
   return thread::internal::InternalRequestedStackSizeToStackSizeClass(
       requested_stack_size, default_stack_size);
 }

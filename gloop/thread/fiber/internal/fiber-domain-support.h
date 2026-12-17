@@ -27,10 +27,13 @@
 #ifndef THIRD_PARTY_GLOOP_THREAD_FIBER_INTERNAL_FIBER_DOMAIN_SUPPORT_H_
 #define THIRD_PARTY_GLOOP_THREAD_FIBER_INTERNAL_FIBER_DOMAIN_SUPPORT_H_
 
+#include <pthread.h>
+
 #include <atomic>
 #include <cstdint>
 
 #include "absl/base/casts.h"
+#include "absl/base/config.h"
 #include "absl/base/internal/raw_logging.h"
 #include "absl/base/optimization.h"
 #include "absl/strings/string_view.h"

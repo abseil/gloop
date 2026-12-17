@@ -41,11 +41,8 @@
 #include "absl/synchronization/notification.h"
 #include "absl/time/time.h"
 #include "gloop/base/scheduling/scheduler.h"
-#include "gloop/base/scheduling/scheduling_mode.h"
 #include "gloop/base/spinlock.h"
-#include "gloop/thread/fiber/channel.h"
 #include "gloop/thread/fiber/internal/fiber-thread-options.h"
-#include "gloop/thread/fiber/scheduler-types.h"
 #include "gloop/thread/thread.h"
 #include "gloop/thread/thread_options.h"
 #include "gloop/util/gtl/intrusive_list.h"
@@ -134,8 +131,6 @@ class CommonFiberThreadPool {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
   void PeriodicReleaseThreadBody();
-
-  static const int kMinThreadsForRelease = 10;
 
   struct ThreadList {
     int num_active = 0;
