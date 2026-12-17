@@ -182,9 +182,7 @@ bool Task::IsDone() const {
 
 void Task::set_context(const base::Context& ctx) { context_ = ctx; }
 
-#ifndef SWIG
 void Task::set_context(base::Context&& ctx) { context_ = std::move(ctx); }
-#endif
 
 const absl::Status& Task::status() const {
   // Since we require that the state is prepared, the caller must

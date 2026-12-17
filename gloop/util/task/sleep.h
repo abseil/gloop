@@ -18,8 +18,8 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-#ifndef UTIL_TASK_SLEEP_H__
-#define UTIL_TASK_SLEEP_H__
+#ifndef THIRD_PARTY_GLOOP_UTIL_TASK_SLEEP_H_
+#define THIRD_PARTY_GLOOP_UTIL_TASK_SLEEP_H_
 
 #include "absl/time/time.h"
 
@@ -34,4 +34,4 @@ class Task;
 extern void SleepUntil(absl::Time deadline, Task* task);
 }  // namespace util
 
-#endif  // UTIL_TASK_SLEEP_H__
+#endif  // THIRD_PARTY_GLOOP_UTIL_TASK_SLEEP_H_

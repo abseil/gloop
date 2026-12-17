@@ -28,6 +28,7 @@
 #include "absl/status/status_builder.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "gloop/util/status/codes.pb.h"
 #include "gloop/util/status/error_space.h"
 #include "gloop/util/status/status.h"
 #include "gmock/gmock.h"

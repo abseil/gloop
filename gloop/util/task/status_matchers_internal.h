@@ -18,29 +18,24 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-// IWYU pragma: private, include "util/task/status_matchers.h"
-// IWYU pragma: friend util/task/status_matchers.h
+// IWYU pragma: private, include "gloop/util/task/status_matchers.h"
+// IWYU pragma: friend gloop/util/task/status_matchers.h
 
 #ifndef THIRD_PARTY_GLOOP_UTIL_TASK_STATUS_MATCHERS_INTERNAL_H_
 #define THIRD_PARTY_GLOOP_UTIL_TASK_STATUS_MATCHERS_INTERNAL_H_
 
-#include <cstddef>
 #include <ostream>  // NOLINT
 #include <string>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 
-#include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/status_builder.h"
 #include "absl/status/status_matchers.h"
 #include "absl/strings/string_view.h"
-#include "gloop/util/status/codes.pb.h"
 #include "gloop/util/status/error_space.h"
 #include "gloop/util/status/status.h"
 #include "gloop/util/status/status.pb.h"
-#include "gloop/util/status/status_builder.h"
 #include "gmock/gmock.h"
 
 namespace util {

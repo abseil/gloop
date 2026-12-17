@@ -21,6 +21,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
     features = ["header_modules"],
 )
@@ -38,15 +39,15 @@ cc_library(
     deps = [
         ":task",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:callback",
         "//gloop/concurrent/barrier:incremental_barrier",
         "//gloop/thread",
-        "//gloop/util/functional:to_callback",
-        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:any_invocable",
-        "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/synchronization",
     ],
 )
@@ -78,14 +79,16 @@ cc_library(
         "//conditions:default": [],
     }),
     deps = [
-        ":task",
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/time",
+    ],
+    implementation_deps = [
+        ":task",
         "//gloop/base:walltime",
         "//gloop/thread",
         "//gloop/thread:thread_manager",
         "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/time",
     ],
 )
 
@@ -108,6 +111,64 @@ cc_test(
 )
 
 cc_library(
+    name = "status_matchers",
+    testonly = True,
+    hdrs = ["status_matchers.h"],
+    deps = [
+        ":status_matchers_internal",
+        "//gloop:enforce_gloop_support",
+        "//gloop/util/status:status_macros",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest_for_library",
+    ],
+)
+
+cc_test(
+    name = "status_matchers_test",
+    size = "small",
+    srcs = ["status_matchers_test.cc"],
+    deps = [
+        ":status_matchers",
+        "//gloop:gloop_test_main",
+        "//gloop/util/status",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@gloop//gloop/util/status:status_cc_proto",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "status_matchers_internal",
+    testonly = True,
+    srcs = ["status_matchers_internal.cc"],
+    hdrs = ["status_matchers_internal.h"],
+    textual_hdrs = ["status_matchers.h"],
+    visibility = [
+        "//visibility:private",
+    ],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "//gloop/util/status",
+        "//gloop/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_builder",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/strings:string_view",
+        "@gloop//gloop/util/status:status_cc_proto",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest_for_library",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/strings",
+        "@gloop//gloop/util/status:codes_cc_proto",
+    ],
+)
+
+cc_library(
     name = "sync_task",
     srcs = ["sync_task.cc"],
     hdrs = ["sync_task.h"],
@@ -117,17 +178,19 @@ cc_library(
     deps = [
         ":task",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:context",
         "//gloop/thread",
         "//gloop/thread:config",
-        "//gloop/thread/fiber",
         "//gloop/thread/fiber:select",
         "//gloop/thread/fiber:selectables",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/synchronization",  # build_cleaner: keep -- used in sync_task.h #if !THREAD_HAVE_FIBER branch
         "@abseil-cpp//absl/time",
         "@protobuf//:protobuf_lite",
+    ],
+    implementation_deps = [
+        "//gloop/base:context",
+        "//gloop/thread/fiber",
     ],
 )
 
@@ -169,22 +232,24 @@ cc_library(
         "//gloop/base:spinlock",
         "//gloop/perftools/tracing:trace_source_location",
         "//gloop/perftools/tracing:tracing_base",
-        "//gloop/thread",
         "//gloop/util/functional:from_callback",
         "//gloop/util/functional:transitional",
-        "//gloop/util/functional:with_context",
-        "//gloop/util/random:shared_bit_gen",
-        "//gloop/util/refcount:reference_counted",
-        "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:inlined_vector",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/functional:any_invocable",
-        "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/strings:str_format",
         "@protobuf//:protobuf_lite",
+    ],
+    implementation_deps = [
+        "//gloop/thread",
+        "//gloop/util/functional:with_context",
+        "//gloop/util/random:shared_bit_gen",
+        "//gloop/util/refcount:reference_counted",
+        "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/functional:bind_front",
+        "@abseil-cpp//absl/strings:str_format",
     ],
 )
 
@@ -218,63 +283,5 @@ cc_test(
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
         "@protobuf//:protobuf_lite",
-    ],
-)
-
-cc_library(
-    name = "status_matchers",
-    testonly = True,
-    hdrs = ["status_matchers.h"],
-    deps = [
-        ":status_matchers_internal",
-        "//gloop:enforce_gloop_support",
-        "//gloop/util/status:status_macros",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest_for_library",
-    ],
-)
-
-cc_test(
-    name = "status_matchers_test",
-    size = "small",
-    srcs = ["status_matchers_test.cc"],
-    deps = [
-        ":status_matchers",
-        "//gloop:gloop_test_main",
-        "//gloop/util/status",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:status_matchers",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings:string_view",
-        "@gloop//gloop/util/status:status_cc_proto",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
-    name = "status_matchers_internal",
-    testonly = True,
-    srcs = ["status_matchers_internal.cc"],
-    hdrs = ["status_matchers_internal.h"],
-    textual_hdrs = ["status_matchers.h"],
-    visibility = [
-        "//visibility:private",
-    ],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop/util/status",
-        "//gloop/util/status:status_builder",
-        "//gloop/util/status:status_macros",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:status_builder",
-        "@abseil-cpp//absl/status:status_matchers",
-        "@abseil-cpp//absl/strings",
-        "@gloop//gloop/util/status:codes_cc_proto",
-        "@gloop//gloop/util/status:status_cc_proto",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest_for_library",
     ],
 )
