@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -29,6 +30,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>  // NOLINT(build/c++11)
 #include <vector>
 
 #include "absl/flags/flag.h"
@@ -47,7 +49,10 @@ namespace strings {
 namespace {
 
 using ::testing::Eq;
+using ::testing::Ge;
 using ::testing::Gt;
+using ::testing::Le;
+using ::testing::Lt;
 using ::testing::Ne;
 using ::testing::SizeIs;
 using ::testing::Test;
@@ -215,6 +220,204 @@ TEST(KeyedInternTableTest, StressTest) {
     SCOPED_TRACE(absl::StrCat("i=", i));
     EXPECT_THAT(x.ToStringView(mapped_values[i]), Eq(random_strings[i]));
   }
+}
+
+TEST(KeyedInternTableTest, PointerStabilityAcrossGrowth) {
+  constexpr size_t kNumStrings = 12000;
+  KeyedInternTable<uint32_t> table;
+  std::vector<std::string> expected;
+  std::vector<uint32_t> keys;
+  std::vector<absl::string_view> views;
+  expected.reserve(kNumStrings);
+  keys.reserve(kNumStrings);
+  views.reserve(kNumStrings);
+
+  for (size_t i = 0; i < kNumStrings; ++i) {
+    // Mix short (<128 B) and medium (>=128 B) strings across chunk and block
+    // boundaries.
+    std::string s = (i % 97 == 0)
+                        ? absl::StrCat("medium_", i, "_", std::string(140, 'm'))
+                        : absl::StrCat("key_", i, "_payload");
+    uint32_t key = table.Insert(s);
+    EXPECT_THAT(key, Eq(static_cast<uint32_t>(i)));
+    views.push_back(table.ToStringView(key));
+    keys.push_back(key);
+    expected.push_back(std::move(s));
+  }
+
+  ASSERT_THAT(table, SizeIs(kNumStrings));
+  for (size_t i = 0; i < kNumStrings; ++i) {
+    absl::string_view current = table.ToStringView(keys[i]);
+    EXPECT_THAT(views[i], Eq(expected[i]));
+    EXPECT_THAT(current, Eq(expected[i]));
+    EXPECT_THAT(static_cast<const void*>(views[i].data()),
+                Eq(static_cast<const void*>(current.data())));
+    EXPECT_THAT(table.ToKey(expected[i]), Eq(keys[i]));
+  }
+}
+
+TEST(KeyedInternTableTest, OversizedStringsAndBoundaryLengths) {
+  KeyedInternTable<uint32_t> table;
+  // Boundary lengths: 127/128 (ArenaString 1B vs 4B prefix), 65532/65533
+  // (compact 64 KiB chunk vs overflow), and large overflow strings.
+  std::vector<std::string> inputs = {
+      std::string(127, 'a'),   std::string(128, 'b'),
+      std::string(65532, 'c'), std::string(65533, 'd'),
+      std::string(70000, 'e'), std::string(200000, 'f'),
+  };
+  // Include oversized string with embedded NUL bytes.
+  std::string nul_large(80000, 'g');
+  nul_large[0] = '\0';
+  nul_large[40000] = '\0';
+  nul_large[79999] = '\0';
+  inputs.push_back(std::move(nul_large));
+  // Add many distinct overflow strings to force OverflowMap rehashing and
+  // verify pointer stability across overflow rehashes.
+  for (int i = 0; i < 64; ++i) {
+    inputs.push_back(
+        absl::StrCat("overflow_", i, "_", std::string(66000, 'z')));
+  }
+
+  std::vector<uint32_t> keys;
+  std::vector<absl::string_view> saved_views;
+  keys.reserve(inputs.size());
+  saved_views.reserve(inputs.size());
+  for (const std::string& s : inputs) {
+    uint32_t key = table.Insert(s);
+    keys.push_back(key);
+    saved_views.push_back(table.ToStringView(key));
+  }
+
+  ASSERT_THAT(table, SizeIs(inputs.size()));
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    EXPECT_THAT(table.Insert(inputs[i]), Eq(keys[i]));
+    EXPECT_THAT(table.ToKey(inputs[i]), Eq(keys[i]));
+    absl::string_view current = table.ToStringView(keys[i]);
+    EXPECT_THAT(saved_views[i], Eq(inputs[i]));
+    EXPECT_THAT(current, Eq(inputs[i]));
+    EXPECT_THAT(static_cast<const void*>(saved_views[i].data()),
+                Eq(static_cast<const void*>(current.data())));
+  }
+}
+
+TEST(KeyedInternTableTest, EmptyStringMixedWithNonEmptyAndOverflow) {
+  KeyedInternTable<uint32_t> table;
+  EXPECT_THAT(table.ArenaBytesAllocated(), Eq(0));
+
+  uint32_t k0 = table.Insert("first");
+  uint32_t k_empty = table.Insert("");
+  uint32_t k_large = table.Insert(std::string(70000, 'x'));
+  uint32_t k_last = table.Insert("last");
+
+  EXPECT_THAT(k0, Eq(0u));
+  EXPECT_THAT(k_empty, Eq(1u));
+  EXPECT_THAT(k_large, Eq(2u));
+  EXPECT_THAT(k_last, Eq(3u));
+  EXPECT_THAT(table.Insert(absl::string_view()), Eq(k_empty));
+  EXPECT_THAT(table.Insert(absl::string_view(nullptr, 0)), Eq(k_empty));
+  EXPECT_THAT(table.ToKey(""), Eq(k_empty));
+  EXPECT_THAT(table.ToStringView(k_empty), Eq(""));
+  EXPECT_THAT(table.ToStringView(k0), Eq("first"));
+  EXPECT_THAT(table.ToStringView(k_large).size(), Eq(70000));
+  EXPECT_THAT(table.ToStringView(k_last), Eq("last"));
+  EXPECT_THAT(table, SizeIs(4));
+}
+
+TEST(KeyedInternTableTest, CustomBlockSizesAndMaxChunkOffset) {
+  // Block sizes below min and above max are clamped cleanly.
+  KeyedInternTable<uint32_t> tiny_block(0);
+  KeyedInternTable<uint32_t> huge_block(size_t{1} << 20);
+  const std::string medium(300, 'q');
+  EXPECT_THAT(tiny_block.ToStringView(tiny_block.Insert(medium)), Eq(medium));
+  EXPECT_THAT(huge_block.ToStringView(huge_block.Insert(medium)), Eq(medium));
+
+  // Fill a full 64 KiB chunk down to the final byte (offset 65535 = 0xFFFF).
+  KeyedInternTable<uint32_t> table;
+  std::vector<uint32_t> keys;
+  for (int i = 0; i < 40000; ++i) {
+    // 1-byte and 2-byte strings pack tightly up to offset 65535.
+    std::string s;
+    s.push_back(static_cast<char>((i >> 8) & 0xFF));
+    s.push_back(static_cast<char>(i & 0xFF));
+    keys.push_back(table.Insert(s));
+  }
+  for (int i = 0; i < 40000; ++i) {
+    std::string s;
+    s.push_back(static_cast<char>((i >> 8) & 0xFF));
+    s.push_back(static_cast<char>(i & 0xFF));
+    EXPECT_THAT(table.ToStringView(keys[i]), Eq(s));
+  }
+}
+
+TEST(KeyedInternTableTest, ReserveLargeAndPopulate) {
+  constexpr size_t kCount = 10000;
+  KeyedInternTable<uint32_t> table;
+  table.Reserve(kCount * 2);
+  EXPECT_THAT(table, SizeIs(0));
+  for (size_t i = 0; i < kCount; ++i) {
+    EXPECT_THAT(table.Insert(absl::StrCat("reserved_", i)),
+                Eq(static_cast<uint32_t>(i)));
+  }
+  EXPECT_THAT(table, SizeIs(kCount));
+  for (size_t i = 0; i < kCount; ++i) {
+    EXPECT_THAT(table.ToStringView(static_cast<uint32_t>(i)),
+                Eq(absl::StrCat("reserved_", i)));
+  }
+}
+
+TEST(KeyedInternTableTest, ArenaBytesAllocatedThreadSafeAndMonotonic) {
+  KeyedInternTable<uint32_t> table;
+  EXPECT_THAT(table.ArenaBytesAllocated(), Eq(0));
+  table.Insert("");
+  EXPECT_THAT(table.ArenaBytesAllocated(), Eq(0));
+
+  std::atomic<bool> done{false};
+  std::atomic<bool> monotonic{true};
+  std::thread reader([&] {
+    size_t prev = 0;
+    while (!done.load(std::memory_order_acquire)) {
+      size_t cur = table.ArenaBytesAllocated();
+      if (cur < prev) {
+        monotonic.store(false, std::memory_order_relaxed);
+      }
+      prev = cur;
+    }
+  });
+
+  size_t writer_prev = 0;
+  for (int i = 0; i < 10000; ++i) {
+    if (i == 5000) {
+      table.Insert(std::string(70000, 'o'));
+    } else {
+      table.Insert(absl::StrCat("tsan_entry_", i));
+    }
+    size_t cur = table.ArenaBytesAllocated();
+    EXPECT_THAT(cur, Ge(writer_prev));
+    writer_prev = cur;
+  }
+  done.store(true, std::memory_order_release);
+  reader.join();
+
+  EXPECT_TRUE(monotonic.load(std::memory_order_relaxed));
+  EXPECT_THAT(table.ArenaBytesAllocated(), Gt(size_t{70000}));
+}
+
+TEST(KeyedInternTableTest, CompactFootprint) {
+  // Small table uses progressive initial chunk instead of a 4 KiB block.
+  KeyedInternTable<uint32_t> small_table;
+  for (int i = 0; i < 10; ++i) {
+    small_table.Insert(absl::StrCat("user_00000000", i));
+  }
+  EXPECT_THAT(small_table.ArenaBytesAllocated(), Le(size_t{512}));
+
+  // 50k 18-byte strings (~950 KB encoded) stay tightly packed without huge
+  // chunk overshoot.
+  KeyedInternTable<uint32_t> large_table;
+  for (int i = 0; i < 50000; ++i) {
+    large_table.Insert(absl::StrCat("mdb/user_", 100000000 + i));
+  }
+  EXPECT_THAT(large_table.ArenaBytesAllocated(), Ge(size_t{950000}));
+  EXPECT_THAT(large_table.ArenaBytesAllocated(), Lt(size_t{1100000}));
 }
 
 // A benchmark, with XX% of the strings getting (100 - XX)% of the activity.

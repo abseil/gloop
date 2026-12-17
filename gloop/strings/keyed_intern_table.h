@@ -21,18 +21,28 @@
 #ifndef THIRD_PARTY_GLOOP_STRINGS_KEYED_INTERN_TABLE_H_
 #define THIRD_PARTY_GLOOP_STRINGS_KEYED_INTERN_TABLE_H_
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
+#include "absl/base/attributes.h"
+#include "absl/base/optimization.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/hash/hash.h"
 #include "absl/log/check.h"
+#include "absl/memory/memory.h"
 #include "absl/meta/type_traits.h"
+#include "absl/numeric/bits.h"
 #include "absl/strings/string_view.h"
-#include "gloop/base/arena.h"
 #include "gloop/strings/arena-string.h"
 
 namespace strings {
@@ -69,6 +79,181 @@ AssertWithinRange(size_t count) {
   (void)ctor_check;
 }
 
+// Compact, pointer-stable storage for interned strings indexed by dense
+// sequential IDs. Strings fitting within `max_chunk_size_` (up to 64 KiB) are
+// packed into progressively sized byte slabs and referenced by 32-bit locators
+// stored in fixed 16 KiB blocks (progressively sized for block 0). Larger
+// strings or data beyond ~4 GiB spill to a lazily allocated overflow map.
+class StringStorage {
+ public:
+  static constexpr uint32_t kMinChunkSize = 256;
+  static constexpr uint32_t kMaxChunkSize = 65536;
+
+  explicit StringStorage(size_t block_size)
+      : max_chunk_size_(static_cast<uint32_t>(
+            std::clamp<size_t>(block_size, kMinChunkSize, kMaxChunkSize))) {}
+
+  StringStorage(const StringStorage&) = delete;
+  StringStorage& operator=(const StringStorage&) = delete;
+
+  size_t size() const { return size_; }
+
+  size_t BytesAllocated() const {
+    return bytes_allocated_.load(std::memory_order_relaxed);
+  }
+
+  void Reserve(size_t count) {
+    if (count == 0) return;
+    const size_t num_blocks = ((count - 1) >> kLocBlockShift) + 1;
+    if (num_blocks > loc_blocks_.capacity()) {
+      loc_blocks_.reserve(num_blocks);
+    }
+  }
+
+  void Append(absl::string_view s) {
+    const size_t idx = size_;
+    const uint32_t loc = StoreString(idx, s);
+    const size_t block_idx = idx >> kLocBlockShift;
+    const size_t slot = idx & kLocBlockMask;
+    if (ABSL_PREDICT_FALSE(block_idx == 0 ? slot == block0_cap_ : slot == 0)) {
+      GrowLocBlocks(block_idx);
+    }
+    loc_blocks_[block_idx][slot] = loc;
+    ++size_;
+  }
+
+  absl::string_view Get(size_t idx) const {
+    const uint32_t loc =
+        loc_blocks_.data()[idx >> kLocBlockShift][idx & kLocBlockMask];
+    if (ABSL_PREDICT_FALSE(loc - 1u >= kOverflowLoc - 1u)) {
+      return GetSlow(idx, loc);
+    }
+    const char* const data = chunks_.data()[loc >> 16].get() + (loc & 0xFFFFu);
+    const uint32_t len = static_cast<unsigned char>(data[-1]);
+    if (ABSL_PREDICT_TRUE(len < 128)) {
+      return absl::string_view(data, len);
+    }
+    return DecodeLong(data);
+  }
+
+ private:
+  static constexpr uint32_t kEmptyLoc = 0;
+  static constexpr uint32_t kOverflowLoc = 0xFFFFFFFFu;
+  // Valid compact chunk indices are [0, 65534], ensuring
+  // `(chunk_idx << 16) | offset` never collides with kEmptyLoc or kOverflowLoc.
+  static constexpr size_t kMaxCompactChunks = 65535;
+  static constexpr uint32_t kMidChunkSize = 4096;
+  static constexpr size_t kMaxMidChunkShift = 4;  // 4096 << 4 == 65536
+  static constexpr size_t kLocBlockShift = 12;
+  static constexpr uint32_t kLocBlockSize = uint32_t{1} << kLocBlockShift;
+  static constexpr size_t kLocBlockMask = kLocBlockSize - 1;
+
+  struct OverflowEntry {
+    std::unique_ptr<char[]> data;
+    size_t size;
+  };
+  using OverflowMap = absl::flat_hash_map<size_t, OverflowEntry>;
+
+  uint32_t StoreString(size_t idx, absl::string_view s) {
+    if (ABSL_PREDICT_FALSE(s.empty())) {
+      return kEmptyLoc;
+    }
+    if (ABSL_PREDICT_TRUE(s.size() < max_chunk_size_)) {
+      const uint32_t enc_size =
+          static_cast<uint32_t>(ArenaString::EncSize(s.size()));
+      if (ABSL_PREDICT_TRUE(enc_size <= max_chunk_size_)) {
+        if (ABSL_PREDICT_FALSE(enc_size > chunk_cap_ - chunk_used_)) {
+          if (ABSL_PREDICT_FALSE(chunks_.size() >= kMaxCompactChunks)) {
+            return AppendOverflow(idx, s);
+          }
+          AllocateChunk(enc_size);
+        }
+        char* const chunk = chunks_.back().get();
+        char* const data = ArenaString::Encode(s, chunk + chunk_used_);
+        chunk_used_ += enc_size;
+        const uint32_t chunk_idx = static_cast<uint32_t>(chunks_.size() - 1);
+        const uint32_t offset = static_cast<uint32_t>(data - chunk);
+        return (chunk_idx << 16) | offset;
+      }
+    }
+    return AppendOverflow(idx, s);
+  }
+
+  ABSL_ATTRIBUTE_NOINLINE void AllocateChunk(uint32_t min_size) {
+    const size_t n = chunks_.size();
+    uint32_t next_cap;
+    if (n < 4) {
+      next_cap = kMinChunkSize << n;
+    } else {
+      const size_t shift = std::min((n - 4) / 8, kMaxMidChunkShift);
+      next_cap = kMidChunkSize << shift;
+    }
+    next_cap = std::min(next_cap, max_chunk_size_);
+    if (ABSL_PREDICT_FALSE(next_cap < min_size)) {
+      next_cap = std::min(absl::bit_ceil(min_size), max_chunk_size_);
+    }
+    chunks_.push_back(absl::make_unique_for_overwrite<char[]>(next_cap));
+    chunk_used_ = 0;
+    chunk_cap_ = next_cap;
+    bytes_allocated_.fetch_add(next_cap, std::memory_order_relaxed);
+  }
+
+  ABSL_ATTRIBUTE_NOINLINE void GrowLocBlocks(size_t block_idx) {
+    if (block_idx == 0) {
+      const uint32_t new_cap =
+          block0_cap_ == 0 ? 16 : std::min(block0_cap_ * 4, kLocBlockSize);
+      auto new_block = absl::make_unique_for_overwrite<uint32_t[]>(new_cap);
+      if (block0_cap_ == 0) {
+        loc_blocks_.push_back(std::move(new_block));
+      } else {
+        std::memcpy(new_block.get(), loc_blocks_[0].get(),
+                    block0_cap_ * sizeof(uint32_t));
+        loc_blocks_[0] = std::move(new_block);
+      }
+      block0_cap_ = new_cap;
+      return;
+    }
+    loc_blocks_.push_back(
+        absl::make_unique_for_overwrite<uint32_t[]>(kLocBlockSize));
+  }
+
+  ABSL_ATTRIBUTE_NOINLINE uint32_t AppendOverflow(size_t idx,
+                                                  absl::string_view s) {
+    if (!overflow_) {
+      overflow_ = std::make_unique<OverflowMap>();
+    }
+    auto buf = absl::make_unique_for_overwrite<char[]>(s.size());
+    std::memcpy(buf.get(), s.data(), s.size());
+    overflow_->emplace(idx, OverflowEntry{std::move(buf), s.size()});
+    bytes_allocated_.fetch_add(s.size(), std::memory_order_relaxed);
+    return kOverflowLoc;
+  }
+
+  ABSL_ATTRIBUTE_NOINLINE absl::string_view GetSlow(size_t idx,
+                                                    uint32_t loc) const {
+    if (loc == kEmptyLoc) {
+      return absl::string_view();
+    }
+    const auto it = overflow_->find(idx);
+    return absl::string_view(it->second.data.get(), it->second.size);
+  }
+
+  ABSL_ATTRIBUTE_NOINLINE static absl::string_view DecodeLong(
+      const char* data) {
+    return ArenaString::Decode(data);
+  }
+
+  std::vector<std::unique_ptr<char[]>> chunks_;
+  std::vector<std::unique_ptr<uint32_t[]>> loc_blocks_;
+  std::unique_ptr<OverflowMap> overflow_;
+  std::atomic<size_t> bytes_allocated_{0};
+  size_t size_ = 0;
+  uint32_t max_chunk_size_;
+  uint32_t chunk_used_ = 0;
+  uint32_t chunk_cap_ = 0;
+  uint32_t block0_cap_ = 0;
+};
+
 }  // namespace keyed_intern_table_internal
 
 // Provides a string intern table, using values of type Int as the key. This may
@@ -101,8 +286,10 @@ AssertWithinRange(size_t count) {
 template <typename Int>
 class KeyedInternTable {
  public:
-  explicit KeyedInternTable(size_t block_size) : arena_(block_size) {}
-  KeyedInternTable() : KeyedInternTable(4096) {}
+  explicit KeyedInternTable(size_t block_size) : storage_(block_size) {}
+  KeyedInternTable()
+      : KeyedInternTable(
+            keyed_intern_table_internal::StringStorage::kMaxChunkSize) {}
   KeyedInternTable(const KeyedInternTable&) = delete;
   KeyedInternTable& operator=(const KeyedInternTable&) = delete;
 
@@ -111,9 +298,9 @@ class KeyedInternTable {
   Int Insert(absl::string_view s) {
     return *keys_.lazy_emplace(
         s, [s, this](const typename KeySet::constructor& ctor) {
-          keyed_intern_table_internal::AssertWithinRange<Int>(values_.size());
-          const Int allocated_int = static_cast<Int>(values_.size());
-          values_.push_back(strings::ArenaString(s, &arena_));
+          keyed_intern_table_internal::AssertWithinRange<Int>(storage_.size());
+          const Int allocated_int = static_cast<Int>(storage_.size());
+          storage_.Append(s);
           ctor(allocated_int);
         });
   }
@@ -129,52 +316,49 @@ class KeyedInternTable {
   // It is undefined behavior unless i was returned by a previous call to Insert
   // or ToKey on *this.
   absl::string_view ToStringView(Int i) const {
-    return values_[static_cast<size_t>(i)].str();
+    return storage_.Get(static_cast<size_t>(i));
   }
 
   // Returns the number of distinct strings stored, which also happens to be the
   // number allocated when the next unique string is inserted (when wrapped in
   // Int).
-  size_t size() const { return values_.size(); }
+  size_t size() const { return storage_.size(); }
 
   // Reserves space for the given number of strings.
   void Reserve(size_t count) {
     keyed_intern_table_internal::AssertWithinRange<Int>(count);
-    values_.reserve(count);
+    storage_.Reserve(count);
     keys_.reserve(count);
   }
 
-  // Returns the number of bytes allocated by the underlying arena. This method
-  // is thread safe. Useful for debugging or tuning the arena block size.
-  size_t ArenaBytesAllocated() const {
-    return arena_.status().bytes_allocated();
-  }
+  // Returns the number of bytes allocated for string storage. This method
+  // is thread safe. Useful for debugging or tuning the chunk block size.
+  size_t ArenaBytesAllocated() const { return storage_.BytesAllocated(); }
 
  private:
   struct Hash {
     using is_transparent = void;
-    const std::vector<strings::ArenaString>& strings;
+    const keyed_intern_table_internal::StringStorage& storage;
     size_t operator()(absl::string_view x) const {
       return absl::Hash<absl::string_view>()(x);
     }
     size_t operator()(Int i) const {
-      return (*this)(strings[static_cast<size_t>(i)].str());
+      return (*this)(storage.Get(static_cast<size_t>(i)));
     }
   };
 
   struct Eq {
     using is_transparent = void;
-    const std::vector<strings::ArenaString>& strings;
+    const keyed_intern_table_internal::StringStorage& storage;
     bool operator()(Int a, Int b) const { return a == b; }
     bool operator()(Int a, absl::string_view b) const {
-      return strings[static_cast<size_t>(a)].str() == b;
+      return storage.Get(static_cast<size_t>(a)) == b;
     }
   };
   using KeySet = absl::flat_hash_set<Int, Hash, Eq>;
 
-  UnsafeArena arena_;
-  std::vector<strings::ArenaString> values_;
-  KeySet keys_{0, Hash{values_}, Eq{values_}};
+  keyed_intern_table_internal::StringStorage storage_;
+  KeySet keys_{0, Hash{storage_}, Eq{storage_}};
 };
 
 }  // namespace strings

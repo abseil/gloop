@@ -394,11 +394,14 @@ cc_library(
     deps = [
         ":arena-string",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:arena",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/meta:type_traits",
+        "@abseil-cpp//absl/numeric:bits",
         "@abseil-cpp//absl/strings:string_view",
     ],
 )
