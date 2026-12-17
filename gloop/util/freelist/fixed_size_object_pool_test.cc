@@ -20,12 +20,11 @@
 
 #include "gloop/util/freelist/fixed_size_object_pool.h"
 
-#include <unistd.h>
-
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 
+#include "absl/base/config.h"
 #include "absl/container/btree_set.h"
 #include "absl/memory/memory.h"
 #include "absl/synchronization/mutex.h"
@@ -241,7 +240,7 @@ TEST(FixedSizeObjectPoolTest, Retire) {
 // When a test is run under AddressSanitizer (<link>), threads
 // start with significant delay, so we have to increase the time limit
 // to make sure the waiters get object from a pool if it's available.
-#ifdef ADDRESS_SANITIZER
+#ifdef ABSL_HAVE_ADDRESS_SANITIZER
 static const size_t kWaiterRunningTimeMs = 1000;
 #else
 static const size_t kWaiterRunningTimeMs = 200;

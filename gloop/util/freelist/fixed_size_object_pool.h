@@ -26,6 +26,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "absl/base/thread_annotations.h"
@@ -35,7 +36,6 @@
 #include "absl/memory/memory.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
-#include "gloop/util/gtl/stl_util.h"
 
 // Implements an object pool with fixed maximum size.
 //
@@ -83,7 +83,10 @@ class FixedSizeObjectPool {
   // all objects before destructing the object pool.
   ~FixedSizeObjectPool() ABSL_LOCKS_EXCLUDED(pool_mutex_) {
     absl::MutexLock lock(pool_mutex_);
-    gtl::STLDeleteElements(&pool_);
+    for (T* elem : pool_) {
+      delete elem;
+    }
+    pool_.clear();
   }
 
   // Returns the pool's maximum size.
