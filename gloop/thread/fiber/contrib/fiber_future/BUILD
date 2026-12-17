@@ -17,7 +17,9 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
+    features = ["header_modules"],
 )
 
 # Description:
@@ -46,7 +48,6 @@ cc_test(
     deps = [
         ":fiber_future",
         "//gloop:gloop_test_main",
-        "//gloop/base/scheduling",
         "//gloop/thread/fiber",
         "//gloop/thread/fiber:fiber-options",
         "//gloop/thread/fiber:select",

@@ -30,7 +30,6 @@
 #include "absl/log/check.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
-#include "gloop/base/scheduling/scheduler.h"
 #include "gloop/thread/fiber/bundle.h"
 #include "gloop/thread/fiber/fiber-options.h"
 #include "gloop/thread/fiber/fiber.h"
@@ -58,12 +57,6 @@ TEST(FiberFutureTest, DoesRunChildFiberWithOptions) {
   EXPECT_TRUE(future.Get());
   ASSERT_TRUE(future.IsFinished());
 }
-
-struct UnrefScheduler {
-  void operator()(base::scheduling::Scheduler* scheduler) {
-    scheduler->Unref();
-  }
-};
 
 TEST(FiberFutureTest, DoesRunNewFiberTree) {
   thread::FiberOptions options;
