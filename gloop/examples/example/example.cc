@@ -21,10 +21,14 @@ using gloop::examples::Example;
 using util::StatusProto;
 using util::error::Code;
 
+namespace {
+
 absl::Status GetOKStatus() {
   RET_CHECK_OK(absl::OkStatus());
   return absl::OkStatus();
 }
+
+}  // namespace
 
 std::string GetExampleMessage() {
   Example example;

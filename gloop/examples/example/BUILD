@@ -13,7 +13,7 @@ cc_library(
     name = "example_lib",
     srcs = ["example.cc"],
     hdrs = ["example.h"],
-    deps = [
+    implementation_deps = [
         ":example_cc_proto",
         "@abseil-cpp//absl/status",
         "@gloop//gloop/base:strtoint",
