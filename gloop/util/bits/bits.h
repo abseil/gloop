@@ -21,6 +21,7 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_BITS_BITS_H_
 #define THIRD_PARTY_GLOOP_UTIL_BITS_BITS_H_
 
+//
 // Various bit-twiddling functions, all of which are static members of the Bits
 // class (making it effectively a namespace). Operands are unsigned integers.
 // Munging bits in _signed_ integers is fraught with peril! For example,
@@ -49,8 +50,7 @@
 // Bits) containing a few bit patterns (which vary based on value of template
 // parameter).
 
-#include <stdint.h>
-
+#include <cstdint>
 #include <type_traits>
 
 #include "absl/base/attributes.h"
@@ -59,17 +59,25 @@
 #include "absl/base/macros.h"
 #include "absl/base/optimization.h"
 #include "absl/log/check.h"
+#include "absl/meta/type_traits.h"
 #include "absl/numeric/bits.h"
 #include "absl/numeric/int128.h"
+#include "gtest/gtest_prod.h"
 
 #if defined(__i386__) || defined(__x86_64__)
-#include <x86intrin.h>  // IWYU pragma: keep
+#include <x86intrin.h>
 #endif
 #if defined(__aarch64__) && defined(__GNUC__)
-#include <arm_acle.h>  // IWYU pragma: keep
+#include <arm_acle.h>
 #endif
 #if defined(_MSC_VER)
-#include <intrin.h>  // IWYU pragma: keep
+#include <intrin.h>
+#endif
+
+#if !ABSL_HAVE_BUILTIN(__builtin_bitreverse16) && \
+    !(defined(__aarch64__) && defined(__GNUC__)) && !defined(__powerpc64__)
+#include "base/port.h"
+#include "base/types.h"
 #endif
 
 class Bits {
@@ -163,14 +171,14 @@ class Bits {
 
   // Returns true if and only if n is a power of two.
   template <typename IntType,
-            std::enable_if_t<std::is_unsigned<IntType>::value, int> = 0>
+            absl::enable_if_t<std::is_unsigned<IntType>::value, int> = 0>
   ABSL_DEPRECATE_AND_INLINE()
   static constexpr bool IsPowerOfTwo(IntType n) {
     return absl::has_single_bit(n);
   }
 
   template <typename IntType,
-            std::enable_if_t<!std::is_unsigned<IntType>::value, int> = 0>
+            absl::enable_if_t<!std::is_unsigned<IntType>::value, int> = 0>
   static constexpr bool IsPowerOfTwo(IntType n) {
     static_assert(std::is_integral<IntType>::value, "");
     return n > 0 && (n & (n - 1)) == 0;
@@ -307,6 +315,9 @@ class Bits {
 
   Bits(Bits const&) = delete;
   void operator=(Bits const&) = delete;
+
+  FRIEND_TEST(Bits, Port32);
+  FRIEND_TEST(Bits, Port64);
 };
 
 // A utility class for some handy bit patterns.  The names l and h
@@ -412,12 +423,12 @@ inline constexpr uint8_t Bits::ReverseBits8(unsigned char n) {
   uint32_t result = __rbit(n_shifted);
   return static_cast<uint8_t>(result);
 #elif defined(__powerpc64__)
-  uint64_t temp = n;
+  uint64 temp = n;
   // bpermd selects a byte's worth of bits from its second input. Grab one byte
   // at a time, in reversed order. 0x3f is the lowest order bit of a 64-bit int.
   // Bits 0x0 through 0x37 will all be zero, and bits 0x38 through 0x3f will
   // hold the 8 bits from `n`.
-  uint64_t result = __builtin_bpermd(0x3f3e3d3c3b3a3938, temp);
+  uint64 result = __builtin_bpermd(0x3f3e3d3c3b3a3938, temp);
   return static_cast<unsigned char>(result);
 #else
   n = static_cast<unsigned char>(((n >> 1) & 0x55) | ((n & 0x55) << 1));
@@ -434,15 +445,15 @@ inline constexpr uint16_t Bits::ReverseBits16(uint16_t n) {
   uint32_t result = __rbit(n_shifted);
   return static_cast<uint16_t>(result);
 #elif defined(__powerpc64__)
-  uint64_t temp = n;
-  uint64_t result_0 = __builtin_bpermd(0x3f3e3d3c3b3a3938, temp) << 8;
-  uint64_t result_1 = __builtin_bpermd(0x3736353433323130, temp);
-  return static_cast<uint16_t>(result_0 | result_1);
+  uint64 temp = n;
+  uint64 result_0 = __builtin_bpermd(0x3f3e3d3c3b3a3938, temp) << 8;
+  uint64 result_1 = __builtin_bpermd(0x3736353433323130, temp);
+  return static_cast<uint16>(result_0 | result_1);
 #else
   n = static_cast<uint16_t>(((n >> 1) & 0x5555) | ((n & 0x5555) << 1));
   n = static_cast<uint16_t>(((n >> 2) & 0x3333) | ((n & 0x3333) << 2));
   n = static_cast<uint16_t>(((n >> 4) & 0x0f0f) | ((n & 0x0f0f) << 4));
-  return absl::byteswap(n);
+  return bswap_16(n);
 #endif
 }
 
@@ -452,17 +463,17 @@ inline constexpr uint32_t Bits::ReverseBits32(uint32_t n) {
 #elif defined(__aarch64__) && defined(__GNUC__)
   return __rbit(n);
 #elif defined(__powerpc64__)
-  uint64_t temp = n;
-  uint64_t result_0 = __builtin_bpermd(0x3f3e3d3c3b3a3938, temp) << 24;
-  uint64_t result_1 = __builtin_bpermd(0x3736353433323130, temp) << 16;
-  uint64_t result_2 = __builtin_bpermd(0x2f2e2d2c2b2a2928, temp) << 8;
-  uint64_t result_3 = __builtin_bpermd(0x2726252423222120, temp);
-  return static_cast<uint32_t>(result_0 | result_1 | result_2 | result_3);
+  uint64 temp = n;
+  uint64 result_0 = __builtin_bpermd(0x3f3e3d3c3b3a3938, temp) << 24;
+  uint64 result_1 = __builtin_bpermd(0x3736353433323130, temp) << 16;
+  uint64 result_2 = __builtin_bpermd(0x2f2e2d2c2b2a2928, temp) << 8;
+  uint64 result_3 = __builtin_bpermd(0x2726252423222120, temp);
+  return static_cast<uint32>(result_0 | result_1 | result_2 | result_3);
 #else
   n = ((n >> 1) & 0x55555555) | ((n & 0x55555555) << 1);
   n = ((n >> 2) & 0x33333333) | ((n & 0x33333333) << 2);
   n = ((n >> 4) & 0x0F0F0F0F) | ((n & 0x0F0F0F0F) << 4);
-  return absl::byteswap(n);
+  return bswap_32(n);
 #endif
 }
 
@@ -472,24 +483,24 @@ inline constexpr uint64_t Bits::ReverseBits64(uint64_t n) {
 #elif defined(__aarch64__) && defined(__GNUC__)
   return __rbitll(n);
 #elif defined(__powerpc64__)
-  uint64_t result_lo0 = __builtin_bpermd(0x3f3e3d3c3b3a3938, n) << 56;
-  uint64_t result_lo1 = __builtin_bpermd(0x3736353433323130, n) << 48;
-  uint64_t result_lo2 = __builtin_bpermd(0x2f2e2d2c2b2a2928, n) << 40;
-  uint64_t result_lo3 = __builtin_bpermd(0x2726252423222120, n) << 32;
-  uint64_t result_hi0 = __builtin_bpermd(0x1f1e1d1c1b1a1918, n) << 24;
-  uint64_t result_hi1 = __builtin_bpermd(0x1716151413121110, n) << 16;
-  uint64_t result_hi2 = __builtin_bpermd(0x0f0e0d0c0b0a0908, n) << 8;
-  uint64_t result_hi3 = __builtin_bpermd(0x0706050403020100, n);
+  uint64 result_lo0 = __builtin_bpermd(0x3f3e3d3c3b3a3938, n) << 56;
+  uint64 result_lo1 = __builtin_bpermd(0x3736353433323130, n) << 48;
+  uint64 result_lo2 = __builtin_bpermd(0x2f2e2d2c2b2a2928, n) << 40;
+  uint64 result_lo3 = __builtin_bpermd(0x2726252423222120, n) << 32;
+  uint64 result_hi0 = __builtin_bpermd(0x1f1e1d1c1b1a1918, n) << 24;
+  uint64 result_hi1 = __builtin_bpermd(0x1716151413121110, n) << 16;
+  uint64 result_hi2 = __builtin_bpermd(0x0f0e0d0c0b0a0908, n) << 8;
+  uint64 result_hi3 = __builtin_bpermd(0x0706050403020100, n);
   return (result_lo0 | result_lo1 | result_lo2 | result_lo3 | result_hi0 |
           result_hi1 | result_hi2 | result_hi3);
 #elif defined(_LP64)
   n = ((n >> 1) & 0x5555555555555555ULL) | ((n & 0x5555555555555555ULL) << 1);
   n = ((n >> 2) & 0x3333333333333333ULL) | ((n & 0x3333333333333333ULL) << 2);
   n = ((n >> 4) & 0x0F0F0F0F0F0F0F0FULL) | ((n & 0x0F0F0F0F0F0F0F0FULL) << 4);
-  return absl::byteswap(n);
+  return bswap_64(n);
 #else
   return ReverseBits32(n >> 32) |
-         (static_cast<uint64_t>(ReverseBits32(n & 0xffffffff)) << 32);
+         (static_cast<uint64>(ReverseBits32(n & 0xffffffff)) << 32);
 #endif
 }
 

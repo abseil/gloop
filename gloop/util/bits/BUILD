@@ -21,9 +21,44 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
-    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
     features = ["header_modules"],
+)
+
+cc_library(
+    name = "bits",
+    hdrs = ["bits.h"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base",
+        "@abseil-cpp//absl/base:config",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/meta:type_traits",
+        "@abseil-cpp//absl/numeric:bits",
+        "@abseil-cpp//absl/numeric:int128",
+        "@googletest//:gtest_prod",
+    ],
+)
+
+cc_test(
+    name = "bits_unittest",
+    timeout = "long",  # The test can be slow under MSAN.
+    srcs = ["bits_unittest.cc"],
+    deps = [
+        ":bits",
+        "//gloop:gloop_test_main",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/log:log_streamer",
+        "@abseil-cpp//absl/numeric:bits",
+        "@abseil-cpp//absl/numeric:int128",
+        "@abseil-cpp//absl/random",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/types:span",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
 )
 
 cc_library(
@@ -46,40 +81,6 @@ cc_test(
         "@abseil-cpp//absl/log:log_streamer",
         "@abseil-cpp//absl/random",
         "@abseil-cpp//absl/strings:str_format",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
-    name = "bits",
-    hdrs = ["bits.h"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base",
-        "@abseil-cpp//absl/base:config",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/numeric:bits",
-        "@abseil-cpp//absl/numeric:int128",
-    ],
-)
-
-cc_test(
-    name = "bits_unittest",
-    timeout = "long",  # The test can be slow under MSAN.
-    srcs = ["bits_unittest.cc"],
-    deps = [
-        ":bits",
-        "//gloop:gloop_test_main",
-        "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/log:log_streamer",
-        "@abseil-cpp//absl/numeric:bits",
-        "@abseil-cpp//absl/numeric:int128",
-        "@abseil-cpp//absl/random",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/types:span",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],

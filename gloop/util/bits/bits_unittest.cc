@@ -18,15 +18,15 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-// This tests util/bits/bits.h
+//
+// This tests common/bits.{cc,h}
 
 #include "gloop/util/bits/bits.h"
 
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
-
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <ostream>

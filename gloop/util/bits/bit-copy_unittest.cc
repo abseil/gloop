@@ -22,10 +22,10 @@
 
 #include "gloop/util/bits/bit-copy.h"
 
-#include <stdint.h>
-#include <string.h>
-
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <string>
 
 #include "absl/log/log_streamer.h"
 #include "absl/random/random.h"
