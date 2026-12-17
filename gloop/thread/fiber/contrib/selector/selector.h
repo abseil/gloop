@@ -24,12 +24,12 @@
 #include <stddef.h>
 
 #include <tuple>
+#include <utility>
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/time/clock_interface.h"
 #include "absl/time/time.h"
-#include "absl/utility/utility.h"
 #include "gloop/thread/fiber/select.h"
 #include "gloop/thread/fiber/selectables.h"
 
@@ -152,7 +152,7 @@ class Selector {
 
  private:
   template <size_t... Indices>
-  thread::CaseArray GetCaseArray(absl::integer_sequence<size_t, Indices...>);
+  thread::CaseArray GetCaseArray(std::integer_sequence<size_t, Indices...>);
 
   std::tuple<Handlers...> handlers_;
   thread::CaseArray case_array_;
@@ -169,7 +169,7 @@ Selector<Handlers...> MakeSelector(Handlers&&... handlers) {
 template <typename... Handlers>
 Selector<Handlers...>::Selector(Handlers&&... handlers)
     : handlers_(std::forward<Handlers>(handlers)...),
-      case_array_(GetCaseArray(absl::index_sequence_for<Handlers...>())) {}
+      case_array_(GetCaseArray(std::index_sequence_for<Handlers...>())) {}
 
 namespace internal {
 // Helper struct for running the handler at the given index of a tuple,
@@ -231,7 +231,7 @@ void Selector<Handlers...>::Execute() {
 template <typename... Handlers>
 template <size_t... Indices>
 thread::CaseArray Selector<Handlers...>::GetCaseArray(
-    absl::integer_sequence<size_t, Indices...>) {
+    std::integer_sequence<size_t, Indices...>) {
   return {std::get<Indices>(handlers_).GetCase()...};
 }
 

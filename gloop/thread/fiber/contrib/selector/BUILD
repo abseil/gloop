@@ -17,8 +17,10 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
     features = [
+        "header_modules",
         "parse_headers",
     ],
 )
@@ -40,7 +42,6 @@ cc_library(
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/time:clock_interface",
-        "@abseil-cpp//absl/utility",
     ],
 )
 

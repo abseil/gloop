@@ -26,7 +26,6 @@
 #ifndef THIRD_PARTY_GLOOP_THREAD_FIBER_CONTRIB_SELECTOR_HANDLERS_H_
 #define THIRD_PARTY_GLOOP_THREAD_FIBER_CONTRIB_SELECTOR_HANDLERS_H_
 
-#include <algorithm>
 #include <utility>
 
 #include "absl/functional/any_invocable.h"
