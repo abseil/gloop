@@ -137,10 +137,9 @@ static int ChooseNumThreads() {
 // namespace for testing.
 thread::Executor* DefaultThreadPoolExecutor() {
 #if THREAD_HAVE_ALTERNATE_THREAD_POOL
-  // TODO: b/343761377 - this code should be unreachable, but emscripten
-  // (and some others) have inconsistent "somewhat posix" configs. It is
-  // understood that the effects of calling into anything thread::Executor
-  // for these "mixed posix mode" configs are undefined. So we crash.
+  // Non-POSIX configs (such as Emscripten) compile executor.cc only for legacy
+  // link compatibility; calling into thread::Executor on these platforms is
+  // unsupported (see b/343761377).
   LOG(FATAL) << "Illegal non POSIX use of thread::Executor";
   return nullptr;
 #else
