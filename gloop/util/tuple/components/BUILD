@@ -234,6 +234,7 @@ cc_library(
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -243,7 +244,6 @@ cc_library(
         "@protobuf",
         "@protobuf//:protobuf_lite",
     ],
-    implementation_deps = ["@abseil-cpp//absl/log:check"],
 )
 
 cc_test(

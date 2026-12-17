@@ -38,10 +38,10 @@ cc_library(
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
     ],
-    implementation_deps = ["@abseil-cpp//absl/log:check"],
 )
 
 cc_test(
@@ -70,10 +70,8 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "//gloop/base:callback",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/synchronization",
-    ],
-    implementation_deps = [
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
     ],
 )
