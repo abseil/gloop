@@ -53,16 +53,14 @@ cc_library(
         ":string_hash",
         "//gloop:enforce_gloop_support",
         "//gloop/base:port",
+        "//gloop/util/endian",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/numeric:int128",
-        "@abseil-cpp//absl/strings:string_view",
-    ],
-    implementation_deps = [
-        "//gloop/util/endian",
         "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/log:absl_check",
+        "@abseil-cpp//absl/numeric:int128",
+        "@abseil-cpp//absl/strings:string_view",
     ],
 )
 
@@ -157,13 +155,11 @@ cc_library(
     hdrs = ["legacy_hash_cord.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/strings:cord",
-    ],
-    implementation_deps = [
         ":hash",
         ":jenkins",
         ":seeds",
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/strings:cord",
         "@abseil-cpp//absl/strings:string_view",
     ],
 )
@@ -182,13 +178,11 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/base:port",
+        "//gloop/util/endian",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/strings:string_view",
-    ],
-    implementation_deps = [
-        "//gloop/util/endian",
         "@abseil-cpp//absl/base:prefetch",
+        "@abseil-cpp//absl/strings:string_view",
     ],
 )
 
@@ -298,17 +292,14 @@ cc_library(
     textual_hdrs = ["hash128to64.h"],  # depend on :hash128to64 instead
     visibility = ["//visibility:public"],
     deps = [
+        ":builtin_type_hash",
+        ":farmhash",
         ":hash128to64",
         "//gloop:enforce_gloop_support",
+        "//gloop/util/endian",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/numeric:int128",
         "@abseil-cpp//absl/strings:string_view",
-    ],
-    implementation_deps = [
-        ":builtin_type_hash",
-        ":farmhash",
-    ] + [
-        "//gloop/util/endian",
     ],
 )
 
@@ -319,16 +310,14 @@ cc_library(
     copts = ["-O3"],
     visibility = ["//visibility:public"],
     deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/strings:cord",
-        "@abseil-cpp//absl/strings:string_view",
-    ],
-    implementation_deps = [
         ":murmur",
+        "//gloop:enforce_gloop_support",
         "//gloop/strings:cord_bytestream",
         "//gloop/util/endian",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:prefetch",
+        "@abseil-cpp//absl/strings:cord",
+        "@abseil-cpp//absl/strings:string_view",
     ],
 )
 
@@ -337,19 +326,17 @@ cc_library(
     testonly = True,
     srcs = ["fingerprint2011_test.cc"],
     deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop:gloop_test_main",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-    implementation_deps = [
         ":fingerprint2011",
         ":hash",
+        "//gloop:enforce_gloop_support",
+        "//gloop:gloop_test_main",
         "//gloop/util/random:acmrandom",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/strings:cord",
         "@abseil-cpp//absl/strings:string_view",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
     ],
     alwayslink = True,
 )
@@ -369,15 +356,13 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "//gloop/util/endian",
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/numeric:int128",
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/types:span",
-    ],
-    implementation_deps = [
-        "//gloop/util/endian",
-        "@abseil-cpp//absl/log:check",
     ],
 )
 
@@ -431,8 +416,8 @@ cc_library(
     ],
     hdrs = ["crc.h"],
     visibility = ["//visibility:public"],
-    deps = ["//gloop:enforce_gloop_support"],
-    implementation_deps = [
+    deps = [
+        "//gloop:enforce_gloop_support",
         "//gloop/util/endian",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",

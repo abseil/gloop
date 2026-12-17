@@ -141,17 +141,15 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/base:percpu",
-        "@abseil-cpp//absl/base:raw_logging_internal",
-        "@abseil-cpp//absl/numeric:bits",
-        "@tcmalloc//tcmalloc/internal:sysinfo",
-    ],
-    implementation_deps = [
         "//gloop/base:scoped_sigmask",
         "//gloop/base:signal_util_subtle",
         "//gloop/util/atomic_danger",
         "@abseil-cpp//absl/base:malloc_internal",
         "@abseil-cpp//absl/base:no_destructor",
+        "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/debugging:leak_check",
+        "@abseil-cpp//absl/numeric:bits",
+        "@tcmalloc//tcmalloc/internal:sysinfo",
     ],
 )
 
@@ -177,8 +175,6 @@ cc_library(
         "//gloop/base/scheduling:scheduling_mode",
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
-    ],
-    implementation_deps = [
         "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/debugging:leak_check",
         "@abseil-cpp//absl/strings:string_view",
