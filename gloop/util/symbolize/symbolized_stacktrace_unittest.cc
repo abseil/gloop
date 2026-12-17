@@ -41,6 +41,7 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "benchmark/benchmark.h"
 #include "gloop/base/examine_stack.h"
 #include "gloop/base/init_google.h"
@@ -51,6 +52,7 @@
 
 namespace {
 
+using ::testing::ElementsAreArray;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
@@ -85,12 +87,12 @@ TEST(util, SkipCountWorks) {
   util::GetSymbolizedStackTrace(&stack0, 100, 0);
   util::GetSymbolizedStackTrace(&stack1, 100, 1);
 
-  // clang-format off
   ASSERT_EQ(stack0.size(), stack1.size() + 1)
       << "Size mismatch:\n"
-      << "stack0:\n" << absl::StrJoin(stack0, "\n")
-      << "\nstack1:\n" << absl::StrJoin(stack1, "\n");
-  // clang-format on
+      << "stack0:\n"
+      << absl::StrJoin(stack0, "\n") << "\n"
+      << "stack1:\n"
+      << absl::StrJoin(stack1, "\n");
 
   // With skip_count==0, this method (util_SkipCountWorks_Test::TestBody)
   // should be present.
@@ -248,11 +250,11 @@ TEST(util, CurrentStackTraceWorks) {
     v2.erase(v2.begin() + j);
   }
 
-  // clang-format off
   ASSERT_EQ(v1.size(), v2.size()) << "Stacks differ:\n"
-                                  << "util::CurrentStackTace:\n" << str1
-                                  << "\n::CurrentStackTrace:\n" << str2;
-  // clang-format on
+                                  << "util::CurrentStackTace:\n"
+                                  << str1 << "\n"
+                                  << "::CurrentStackTrace:\n"
+                                  << str2;
 
   // The next level corresponds to two different lines above where we actually
   // capture the two stacks, and has different PCs.
@@ -274,6 +276,46 @@ TEST(util, CurrentStackTraceWorks) {
 TEST(util, CurrentStackTraceWithUrlWorks) {
   const auto str1 = util::CurrentStackTrace(false);
   EXPECT_THAT(str1, Not(HasSubstr("Call Stack URL:")));
+}
+
+TEST(util, StringifyStackTraceMatchesCurrentStackTrace) {
+  constexpr int kMaxDepth = 1024;
+  std::vector<void*> stack(kMaxDepth);
+  stack.resize(absl::GetStackTrace(stack.data(), kMaxDepth, 0));
+  const std::string str1 = util::StringifyStackTrace(stack);
+  VLOG(1) << "util::StringifyStackTrace\n" << str1;
+  const std::string str2 = util::CurrentStackTrace();
+  VLOG(1) << "util::CurrentStackTrace\n" << str2;
+
+  std::vector<absl::string_view> v1 = absl::StrSplit(str1, '\n');
+  std::vector<absl::string_view> v2 = absl::StrSplit(str2, '\n');
+
+  ASSERT_EQ(v1.size(), v2.size()) << "Stacks differ:\n"
+                                  << "util::StringifyStackTrace:\n"
+                                  << str1 << "\n"
+                                  << "util::CurrentStackTrace:\n"
+                                  << str2;
+  ASSERT_GT(v1.size(), 2);
+
+  EXPECT_EQ(v1[0], "Stack trace:");
+  EXPECT_EQ(v2[0], "Stack trace:");
+
+  // The two stacks were captured at different PCs in this function.
+  EXPECT_THAT(v1[1], HasSubstr("StringifyStackTraceMatchesCurrentStackTrace"));
+  EXPECT_THAT(v2[1], HasSubstr("StringifyStackTraceMatchesCurrentStackTrace"));
+
+  // The callers of this function are the same.
+  const auto callers_v1 = absl::MakeSpan(v1).subspan(2);
+  const auto callers_v2 = absl::MakeSpan(v2).subspan(2);
+  EXPECT_THAT(callers_v1, ElementsAreArray(callers_v2));
+}
+
+TEST(util, StringifyStackTraceWithUrlWorks) {
+  constexpr int kMaxDepth = 1024;
+  std::vector<void*> stack(kMaxDepth);
+  stack.resize(absl::GetStackTrace(stack.data(), kMaxDepth, 0));
+  EXPECT_THAT(util::StringifyStackTrace(stack, false),
+              Not(HasSubstr("Call Stack URL:")));
 }
 
 ABSL_ATTRIBUTE_NOINLINE

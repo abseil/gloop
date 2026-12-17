@@ -35,6 +35,8 @@
 #include <string>
 #include <vector>
 
+#include "absl/types/span.h"
+
 namespace util {
 // Get the symbolized stack trace at most "max_depth" frames
 // while skipping "skip_count" frames, as a vector of string.
@@ -96,6 +98,14 @@ std::string SymbolizeStackTraceAsString(void* const* stack, int depth,
 // 2. In debug builds, file/line info is not provided for tests or binaries that
 // depend on signalsafe_addr2line_installer.
 std::string CurrentStackTrace(bool with_url = false);
+
+// Like `CurrentStackTrace()`, but for a previously obtained stack trace. Use
+// `absl::GetStackTrace`
+// (https://github.com/abseil/abseil-cpp/tree/master/absl/debugging/stacktrace.h)
+// to get the trace, for example to symbolize it on a thread with a larger
+// stack: demangling long names can take tens of KiB of stack.
+std::string StringifyStackTrace(absl::Span<void* const> stack,
+                                bool with_url = false);
 
 }  // namespace util
 

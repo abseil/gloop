@@ -33,6 +33,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "gloop/util/symbolize/symbolize.h"
 
 namespace util {
@@ -112,14 +113,10 @@ ABSL_ATTRIBUTE_NOINLINE  // Inlining interferes with skip_count.
   SymbolizeStackTrace(stack.data(), stack.size(), result, demangle);
 }
 
-ABSL_ATTRIBUTE_NOINLINE  // Inlining interferes with skip_count.
-    std::string CurrentStackTrace(bool with_url) {
-  static constexpr int kMaxDepth = 1024;  // Arbitrary large enough limit.
+std::string StringifyStackTrace(absl::Span<void* const> stack, bool with_url) {
   std::string ret = "Stack trace:\n";
-  // +1 for skipping this function itself.
-  const auto stack = GetStackTraceInternal(kMaxDepth, /*skip_count=*/1);
   PerSymbolizedStackFrame(
-      stack.data(), stack.size(), true,
+      stack.data(), static_cast<int>(stack.size()), /*demangle=*/true,
       [&ret](uint64_t pc, absl::string_view symbol_name) {
         // The format should match the one used in
         // //gloop/base/examine_stack.cc (DumpPCAndSymbol).
@@ -128,6 +125,14 @@ ABSL_ATTRIBUTE_NOINLINE  // Inlining interferes with skip_count.
                               reinterpret_cast<void*>(pc), symbol_name);
       });
   return ret;
+}
+
+ABSL_ATTRIBUTE_NOINLINE  // Inlining interferes with skip_count.
+    std::string CurrentStackTrace(bool with_url) {
+  static constexpr int kMaxDepth = 1024;  // Arbitrary large enough limit.
+  // +1 for skipping this function itself.
+  const auto stack = GetStackTraceInternal(kMaxDepth, /*skip_count=*/1);
+  return StringifyStackTrace(stack, with_url);
 }
 
 }  // namespace util
