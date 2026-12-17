@@ -17,7 +17,23 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 # Internal extend utilities and implementation details.
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     features = ["header_modules"],
+)
+
+cc_library(
+    name = "debug_print_value",
+    hdrs = ["debug_print_value.h"],
+    visibility = [
+        "//gloop/util/gtl/extend:__subpackages__",
+    ],
+    deps = [
+        ":reflection",
+        "//gloop:enforce_gloop_support",
+        "//gloop/util/gtl:generic_printer",
+        "//gloop/util/gtl/extend:reflection_extension",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
 )
 
 cc_library(
@@ -42,21 +58,6 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/hash",
-    ],
-)
-
-cc_library(
-    name = "debug_print_value",
-    hdrs = ["debug_print_value.h"],
-    visibility = [
-        "//gloop/util/gtl/extend:__subpackages__",
-    ],
-    deps = [
-        ":reflection",
-        "//gloop:enforce_gloop_support",
-        "//gloop/util/gtl:generic_printer",
-        "//gloop/util/gtl/extend:reflection_extension",
-        "@abseil-cpp//absl/strings:string_view",
     ],
 )
 
