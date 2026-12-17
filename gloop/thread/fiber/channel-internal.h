@@ -24,11 +24,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <memory>
 #include <type_traits>
-#include <vector>
+#include <utility>
 
-#include "absl/base/attributes.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/chunked_queue.h"
 #include "absl/log/check.h"
@@ -187,8 +185,6 @@ class ChannelState final : public ChannelWaiterState {
   static T CopyOrMoveOut(T* item, intptr_t arg2) {
     return reinterpret_cast<T (*)(T*)>(arg2)(item);
   }
-
-  T* Front() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) { return &queue_.front(); }
 
   bool Invariants() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);
 };

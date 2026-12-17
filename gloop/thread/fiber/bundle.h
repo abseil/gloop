@@ -46,12 +46,13 @@
 #include <type_traits>
 #include <utility>
 
-#include "gloop/thread/fiber/channel.h"
 #include "gloop/thread/fiber/fiber.h"
 #include "gloop/thread/fiber/select.h"
 
 namespace thread {
 
+template <class T>
+class Channel;
 class FiberOptions;
 
 class Bundle {

@@ -34,10 +34,8 @@
 #include "absl/base/thread_annotations.h"
 #include "absl/container/fixed_array.h"
 #include "gloop/base/scheduling/domain.h"
-#include "gloop/base/scheduling/low-level-support.h"
 #include "gloop/base/scheduling/scheduler.h"
 #include "gloop/base/spinlock.h"
-#include "gloop/thread/fiber/scheduler-types.h"
 
 namespace thread {
 
