@@ -25,7 +25,6 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "gloop/thread/fiber/fiber.h"
-#include "gloop/util/status/codes.pb.h"
 #include "gtest/gtest.h"
 
 namespace {

@@ -17,7 +17,9 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -30,8 +32,10 @@ cc_library(
         "//gloop/thread/fiber:fiber-options",
         "//gloop/thread/fiber:select",
         "//gloop/thread/fiber/semaphore:fifo_semaphore",
-        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/functional:any_invocable",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/cleanup",
     ],
 )
 
@@ -45,7 +49,6 @@ cc_test(
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
-        "@gloop//gloop/util/status:codes_cc_proto",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],
