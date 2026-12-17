@@ -28,13 +28,14 @@
 #include <functional>
 #include <memory>
 #include <utility>
-#include <vector>
 
 #include "absl/base/config.h"  // IWYU pragma: keep
 #include "absl/base/const_init.h"
+#include "absl/base/internal/raw_logging.h"
+#include "absl/base/macros.h"
+#include "absl/base/optimization.h"
 #include "absl/base/thread_annotations.h"
 #include "gloop/base/percpu.h"
-#include "gloop/base/scheduling/scheduling_mode.h"
 #include "gloop/base/spinlock.h"
 #include "gloop/concurrent/rcu/llist.h"
 #include "gloop/concurrent/rcu/pile.h"
@@ -340,7 +341,6 @@ class ABSL_LOCKABLE Domain : public ::base::LListEntry<Domain> {
   const bool destruct_;  // true if not using kConstInit
 
   static void DoEnableCleanup();
-  friend class DomainInitHelper;
   void QueueCallback(CallData cd);
   void Enqueue();
   bool TryRunCallbacks(size_t* fences);
@@ -352,8 +352,7 @@ class ABSL_LOCKABLE Domain : public ::base::LListEntry<Domain> {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(update_lock_);
   void RunCallbacksLocked(size_t phase)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(update_lock_);
-  friend bool RunDomain(Domain* d);
-  friend bool AddNewDomains(std::vector<Domain*>* domains);
+  friend struct DomainCallbacksRunner;
   friend class DomainTestPeer;
   // Slow path is necessary for safe absl::kConstInit Domain (i.e. global RCU.)
   Token ReaderLockInit();

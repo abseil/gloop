@@ -24,7 +24,6 @@
 #ifndef THIRD_PARTY_GLOOP_CONCURRENT_RCU_LLIST_H_
 #define THIRD_PARTY_GLOOP_CONCURRENT_RCU_LLIST_H_
 
-#include <stddef.h>
 #include <stdint.h>
 
 #include <atomic>
