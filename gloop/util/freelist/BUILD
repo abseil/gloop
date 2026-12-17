@@ -23,6 +23,7 @@ package(
     default_applicable_licenses = ["//gloop:license"],
     default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -30,7 +31,6 @@ cc_library(
     hdrs = ["fixed_size_object_pool.h"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "//gloop/util/gtl:stl_util",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:any_invocable",
         "@abseil-cpp//absl/log",
@@ -49,6 +49,7 @@ cc_test(
         "//gloop:gloop_test_main",
         "//gloop/base:timer",
         "//gloop/thread",
+        "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/synchronization",
@@ -64,7 +65,6 @@ cc_library(
     hdrs = ["freelist.h"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/flags:flag",
@@ -72,6 +72,7 @@ cc_library(
         "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/synchronization",
     ],
+    implementation_deps = ["@abseil-cpp//absl/base:config"],
 )
 
 cc_test(
@@ -82,7 +83,6 @@ cc_test(
         ":freelist_param_testlib",
         "//gloop:gloop_test_main",
         "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/log:check",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],
@@ -101,38 +101,15 @@ cc_library(
 )
 
 cc_library(
-    name = "freelist_param_testlib_impl",
-    testonly = True,
-    srcs = [
-        "freelist_param_testlib.cc",
-        "freelist_param_testlib.h",
-    ],
-    visibility = ["//visibility:private"],
-    deps = [
-        ":freelist",
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/base:nullability",
-        "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/flags:reflection",
-        "@abseil-cpp//absl/log:check",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest_for_library",
-        "@re2",
-    ],
-    alwayslink = True,
-)
-
-cc_library(
     name = "freelist_param_testlib",
     testonly = True,
+    srcs = ["freelist_param_testlib.cc"],
     hdrs = ["freelist_param_testlib.h"],
     visibility = [
         "//visibility:private",
     ],
     deps = [
         ":freelist",
-        ":freelist_param_testlib_impl",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
@@ -141,6 +118,11 @@ cc_library(
         "@google_benchmark//:benchmark",
         "@googletest//:gtest_for_library",
     ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log:check",
+        "@re2",
+    ],
+    alwayslink = True,
 )
 
 cc_library(
@@ -149,7 +131,7 @@ cc_library(
     deps = [
         ":freelist",
         "//gloop:enforce_gloop_support",
-        "//gloop/thread",
+        "//gloop/thread:threadlocal",
     ],
 )
 
