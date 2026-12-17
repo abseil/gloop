@@ -45,14 +45,14 @@ local_path_override(
 # TODO: Remove once a new Abseil version with cpu_detect visibility is released.
 git_override(
     module_name = "abseil-cpp",
-    commit = "682c5617b301fc596052bb70ab5f391cb49b5eed",
+    commit = "79ededf35892ebcfe81effc93bbbc5e334b17d62",
     remote = "https://github.com/abseil/abseil-cpp",
 )
 
 # Older tcmalloc is not compatible with the newer Abseil.
 git_override(
     module_name = "tcmalloc",
-    commit = "3b5165b61695559103dea0bdc89b5eeb68f5ef81",
+    commit = "3c1e19ea659fb517e82f6e45c92f33b96adc2b56",
     remote = "https://github.com/google/tcmalloc",
 )
 
@@ -64,11 +64,10 @@ git_override(
 
 bazel_dep(name = "fuzztest", version = "20260219.0", dev_dependency = True)
 
-# TODO Fuzztest patch is required for Abseil compatibility in OSS.
+# Older fuzztest is not compatible with the newer Abseil.
 git_override(
     module_name = "fuzztest",
-    commit = "1401ec33761985cc3f6ee41cc49fb135e1d34f39",
-    patches = ["//gloop:fuzztest.patch"],
+    commit = "84fd8ec951db143664414fd1ef777db84cc74b0c",
     remote = "https://github.com/google/fuzztest",
 )
 

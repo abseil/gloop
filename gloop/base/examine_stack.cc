@@ -99,7 +99,7 @@ namespace base {
 
 // Async signal-safe - usable in signal handlers.
 void DebugWriteToStderr(const char* data, void* unused) {
-  absl::raw_log_internal::AsyncSignalSafeWriteError(data, strlen(data));
+  absl::raw_log_internal::AsyncSignalSafeWriteError(data);
 }
 
 void DebugWriteToStream(const char* data, void* os) {

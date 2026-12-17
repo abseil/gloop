@@ -436,8 +436,7 @@ TEST(HookDeathTest, FatalRunsRunOnFailure) {
       {
         RunSignalSafeOnFailure([](FailureContext) {
           const absl::string_view msg = "running RunOnFailure hook\n";
-          absl::raw_log_internal::AsyncSignalSafeWriteError(msg.data(),
-                                                            msg.size());
+          absl::raw_log_internal::AsyncSignalSafeWriteError(msg);
         });
         LOG(FATAL) << "hello world";
       },
@@ -460,8 +459,7 @@ TEST(HookDeathTest, QFatalDoesNotRunRunOnFailure) {
       {
         RunSignalSafeOnFailure([](FailureContext) {
           const absl::string_view msg = "running RunOnFailure hook\n";
-          absl::raw_log_internal::AsyncSignalSafeWriteError(msg.data(),
-                                                            msg.size());
+          absl::raw_log_internal::AsyncSignalSafeWriteError(msg);
         });
         LOG(QFATAL) << "hello world";
       },

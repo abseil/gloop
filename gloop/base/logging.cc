@@ -20,7 +20,7 @@
 
 #include "gloop/base/logging.h"
 
-#include <string>
+#include <string_view>
 
 #include "absl/base/attributes.h"
 #include "absl/base/internal/raw_logging.h"
@@ -94,7 +94,7 @@ static struct Google3AbseilInternalLog final {
   }
 
   static void Hook(absl::LogSeverity severity, const char* file, int line,
-                   const std::string& message) {
+                   std::string_view message) {
     LOG(LEVEL(severity)).AtLocation(file, line) << message;
   }
 } abseil_internal_log_hook;
