@@ -389,6 +389,30 @@ cc_test(
     ],
 )
 
+cc_library(
+    name = "status_payload_reflection",
+    srcs = ["status_payload_reflection.cc"],
+    hdrs = ["status_payload_reflection.h"],
+    deps = [
+        ":non_message_set_payload_cc_proto",
+        "//gloop:enforce_gloop_support",
+        "@protobuf",
+    ],
+)
+
+cc_test(
+    name = "status_payload_reflection_test",
+    size = "small",
+    srcs = ["status_payload_reflection_test.cc"],
+    deps = [
+        ":status_payload_reflection",
+        "//gloop:gloop_test_main",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+        "@protobuf",
+    ],
+)
+
 proto_library(
     name = "status_proto",
     srcs = ["status.proto"],
