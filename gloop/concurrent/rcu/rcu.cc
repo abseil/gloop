@@ -27,7 +27,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <vector>
 
 #include "absl/base/attributes.h"
@@ -400,8 +399,28 @@ class LeakyBucket {
   ::absl::Time last_;
 };
 
+bool TryAddToCleanupList(Domain* d) {
+  d->queued_for_run_.store(false, std::memory_order_release);
+
+  // Avoid adding d to domains if it's already in there.
+  if (!d->in_cleanup_list_) {
+    d->in_cleanup_list_ = true;
+    return true;
+  }
+  // We're here because d->Enqueue() was called and added d to to_run
+  // and incremented d->num_queues_. However, since d is already in domains,
+  // we skip it, which means there will not be a corresponding RunDomain(d)
+  // call, which would otherwise decrement d->num_queues_, which means we
+  // need to decrement it here.
+  //
+  // NOTE: Memory order is seq_cst for the same historical reason as the
+  // fetch_sub in RunDomain().
+  d->num_queues_.fetch_sub(1, std::memory_order_seq_cst);
+  return false;
+}
+
 // Add any newly-queued domains to d, returning true if we found any.
-bool AddNewDomains(std::vector<Domain*>* domains) {
+static bool AddNewDomains(std::vector<Domain*>* domains) {
   LList<Domain> new_domains = to_run.PopAll();
   bool any = false;
   auto i = new_domains.begin();
@@ -409,22 +428,8 @@ bool AddNewDomains(std::vector<Domain*>* domains) {
     any = true;
     Domain* d = &*i;
     i++;
-    d->queued_for_run_.store(false, std::memory_order_release);
-
-    // Avoid d to domains if it's already in there.
-    if (!d->in_cleanup_list_) {
-      d->in_cleanup_list_ = true;
+    if (TryAddToCleanupList(d)) {
       domains->push_back(d);
-    } else {
-      // We're here because d->Enqueue() was called and added d to to_run
-      // and incremented d->num_queues_. However, since d is already in domains,
-      // we skip it, which means there will not be a corresponding RunDomain(d)
-      // call, which would otherwise decrement d->num_queues_, which means we
-      // need to decrement it here.
-      //
-      // NOTE: Memory order is seq_cst for the same historical reason as the
-      // fetch_sub in RunDomain().
-      d->num_queues_.fetch_sub(1, std::memory_order_seq_cst);
     }
   }
 
