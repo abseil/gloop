@@ -17,7 +17,9 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -27,13 +29,15 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/base:spinlock",
-        "//gloop/thread/fiber",
         "//gloop/thread/fiber:select",
         "//gloop/thread/fiber:selectables",
         "//gloop/util/gtl:intrusive_list",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
+    ],
+    implementation_deps = [
+        "//gloop/thread/fiber",
     ],
 )
 
