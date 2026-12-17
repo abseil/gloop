@@ -20,7 +20,10 @@
 
 #include "gloop/thread/fiber/fiber-internal.h"
 
+#include <stddef.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <utility>
 
@@ -58,6 +61,21 @@ constexpr int32_t kDefaultFiberStackSize = 64 * 1024;
 
 /*static*/ ABSL_ATTRIBUTE_WEAK void OneShotAlarm::Destroy(void* alarm) {
   static_cast<TimedCall*>(alarm)->~TimedCall();
+}
+
+namespace {
+ABSL_CONST_INIT std::atomic<size_t (*)(const Fiber*)> requested_stack_size_fn{
+    nullptr};
+}  // namespace
+
+/*static*/ void FiberHelpers::RegisterRequestedStackSizeFn(
+    size_t (*fn)(const Fiber*)) {
+  requested_stack_size_fn.store(fn, std::memory_order_release);
+}
+
+/*static*/ size_t FiberHelpers::GetRequestedStackSize(const Fiber* fiber) {
+  auto* fn = requested_stack_size_fn.load(std::memory_order_acquire);
+  return fn != nullptr ? fn(fiber) : 0;
 }
 
 }  // namespace internal

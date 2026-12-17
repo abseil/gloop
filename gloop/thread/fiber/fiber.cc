@@ -350,6 +350,15 @@ bool Fiber::IsFiber() { return *GetPerThreadFiberPtr() != nullptr; }
 
 // Runs in the thread of the execution entity spawning this new fiber.
 void Fiber::Start() {
+  static const bool kRegisterRequestedStackSizeFn = [] {
+    internal::FiberHelpers::RegisterRequestedStackSizeFn(
+        [](const Fiber* fiber) -> size_t {
+          return fiber->options().GetStackSize();
+        });
+    return true;
+  }();
+  (void)kRegisterRequestedStackSizeFn;
+
   DVLOG(2) << "F " << this << " starting; parent = " << parent_;
 
   base::scheduling::Schedulable* schedulable;

@@ -25,6 +25,8 @@
 #ifndef THIRD_PARTY_GLOOP_THREAD_FIBER_FIBER_INTERNAL_H_
 #define THIRD_PARTY_GLOOP_THREAD_FIBER_FIBER_INTERNAL_H_
 
+#include <stddef.h>
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -88,6 +90,13 @@ class FiberHelpers {
 
   // Returns the current scheduler for a given fiber.
   static base::scheduling::Scheduler* GetScheduler(const Fiber* fiber);
+
+  // Registers the callback used by GetRequestedStackSize(). Called once by
+  // Fiber::Start() so fiber-domain-support does not backward-reference :fiber.
+  static void RegisterRequestedStackSizeFn(size_t (*fn)(const Fiber*));
+
+  // Returns fiber->options().GetStackSize() (or 0 if no Fiber has started).
+  static size_t GetRequestedStackSize(const Fiber* fiber);
 
   // Create a new child fiber in the tree of `parent`.
   static std::unique_ptr<Fiber> CreateChildFiber(
