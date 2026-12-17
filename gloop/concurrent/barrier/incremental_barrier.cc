@@ -20,8 +20,6 @@
 
 #include "gloop/concurrent/barrier/incremental_barrier.h"
 
-#include <assert.h>
-
 #include <cstdint>
 #include <functional>
 #include <utility>

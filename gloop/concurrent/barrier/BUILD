@@ -19,7 +19,9 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
+    features = ["header_modules"],
 )
 
 # --------------------------------------------------------------------
@@ -32,11 +34,27 @@ cc_library(
         "barrier.h",
         "barrier_internal.h",
     ],
-    hdrs_check = "strict",
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/log:check",
+    ],
+)
+
+cc_library(
+    name = "incremental_barrier",
+    srcs = ["incremental_barrier.cc"],
+    hdrs = ["incremental_barrier.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "//gloop/perftools/tracing:trace_source_location",
+        "//gloop/perftools/tracing:tracing_base",
+        "@abseil-cpp//absl/functional:any_invocable",
+    ],
+    implementation_deps = [
+        "//gloop/perftools/tracing",
+        "//gloop/util/atomic_danger:refcount",
     ],
 )
 
@@ -55,22 +73,6 @@ cc_test(
         "@abseil-cpp//absl/synchronization",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
-    ],
-)
-
-cc_library(
-    name = "incremental_barrier",
-    srcs = ["incremental_barrier.cc"],
-    hdrs = ["incremental_barrier.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop/perftools/tracing",
-        "//gloop/perftools/tracing:trace_source_location",
-        "//gloop/perftools/tracing:tracing_base",
-        "//gloop/util/atomic_danger:refcount",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/functional:any_invocable",
     ],
 )
 

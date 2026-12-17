@@ -21,6 +21,8 @@
 #ifndef THIRD_PARTY_GLOOP_CONCURRENT_BARRIER_BARRIER_H_
 #define THIRD_PARTY_GLOOP_CONCURRENT_BARRIER_BARRIER_H_
 
+#include <utility>
+
 #include "absl/log/check.h"
 #include "gloop/concurrent/barrier/barrier_internal.h"  // IWYU pragma: export
 

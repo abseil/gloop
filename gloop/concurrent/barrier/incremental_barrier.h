@@ -18,12 +18,11 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-#ifndef CONCURRENT_BARRIER_INCREMENTAL_BARRIER_H__
-#define CONCURRENT_BARRIER_INCREMENTAL_BARRIER_H__
+#ifndef THIRD_PARTY_GLOOP_CONCURRENT_BARRIER_INCREMENTAL_BARRIER_H_
+#define THIRD_PARTY_GLOOP_CONCURRENT_BARRIER_INCREMENTAL_BARRIER_H_
 
 #include <functional>
 
-#include "absl/base/attributes.h"
 #include "absl/functional/any_invocable.h"
 #include "gloop/perftools/tracing/string_label.h"
 #include "gloop/perftools/tracing/trace_source_location.h"
@@ -131,7 +130,7 @@ class IncrementalBarrier {
   // Similar to InvocableInc(), but returns a std::function instead. This
   // function must only be invoked once.  (i.e., it should not be copied and
   // invoked multiple times.)
-  ABSL_DEPRECATED("Use InvocableInc instead.")
+  [[deprecated("Use InvocableInc instead.")]]
   std::function<void()> FunctionInc();
 
  private:
@@ -140,4 +139,4 @@ class IncrementalBarrier {
 
 }  // namespace concurrent
 
-#endif  // CONCURRENT_BARRIER_INCREMENTAL_BARRIER_H__
+#endif  // THIRD_PARTY_GLOOP_CONCURRENT_BARRIER_INCREMENTAL_BARRIER_H_
