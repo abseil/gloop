@@ -27,7 +27,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <vector>
 
 #include "absl/base/attributes.h"
@@ -400,59 +399,61 @@ class LeakyBucket {
   ::absl::Time last_;
 };
 
-// Add any newly-queued domains to d, returning true if we found any.
-bool AddNewDomains(std::vector<Domain*>* domains) {
-  LList<Domain> new_domains = to_run.PopAll();
-  bool any = false;
-  auto i = new_domains.begin();
-  while (i != new_domains.end()) {
-    any = true;
-    Domain* d = &*i;
-    i++;
-    d->queued_for_run_.store(false, std::memory_order_release);
+struct DomainCallbacksRunner {
+  // Add any newly-queued domains to d, returning true if we found any.
+  static bool AddNewDomains(std::vector<Domain*>* domains) {
+    LList<Domain> new_domains = to_run.PopAll();
+    bool any = false;
+    auto i = new_domains.begin();
+    while (i != new_domains.end()) {
+      any = true;
+      Domain* d = &*i;
+      i++;
+      d->queued_for_run_.store(false, std::memory_order_release);
 
-    // Avoid d to domains if it's already in there.
-    if (!d->in_cleanup_list_) {
-      d->in_cleanup_list_ = true;
-      domains->push_back(d);
-    } else {
-      // We're here because d->Enqueue() was called and added d to to_run
-      // and incremented d->num_queues_. However, since d is already in domains,
-      // we skip it, which means there will not be a corresponding RunDomain(d)
-      // call, which would otherwise decrement d->num_queues_, which means we
-      // need to decrement it here.
-      //
-      // NOTE: Memory order is seq_cst for the same historical reason as the
-      // fetch_sub in RunDomain().
+      // Avoid d to domains if it's already in there.
+      if (!d->in_cleanup_list_) {
+        d->in_cleanup_list_ = true;
+        domains->push_back(d);
+      } else {
+        // We're here because d->Enqueue() was called and added d to to_run
+        // and incremented d->num_queues_. However, since d is already in
+        // domains, we skip it, which means there will not be a corresponding
+        // RunDomain(d) call, which would otherwise decrement d->num_queues_,
+        // which means we need to decrement it here.
+        //
+        // NOTE: Memory order is seq_cst for the same historical reason as the
+        // fetch_sub in RunDomain().
+        d->num_queues_.fetch_sub(1, std::memory_order_seq_cst);
+      }
+    }
+
+    return any;
+  }
+
+  static bool RunDomain(Domain* d) {
+    static LeakyBucket* limiter = new LeakyBucket(10, ::absl::Milliseconds(5));
+    bool success = false;
+    // We may or many not need to Fence() this domain, but
+    // it's not unlikely, so guarantee we have the right to do one
+    // fence.  The bucket size means this won't impede us under low
+    // traffic, and this prevents us from doing too many fences under
+    // very high Call traffic.
+    limiter->Wait();
+    // TODO: Figure out a sane way to amortize fences over
+    // multiple domains, if we need to.
+    size_t fences;
+    if (d->TryRunCallbacks(&fences)) {
+      success = true;
+      d->in_cleanup_list_ = false;
+      // this is a Release_AtomicIncrement (ENOFUNC)
       d->num_queues_.fetch_sub(1, std::memory_order_seq_cst);
     }
+    limiter->Report(fences);
+
+    return success;
   }
-
-  return any;
-}
-
-bool RunDomain(Domain* d) {
-  static LeakyBucket* limiter = new LeakyBucket(10, ::absl::Milliseconds(5));
-  bool success = false;
-  // We may or many not need to Fence() this domain, but
-  // it's not unlikely, so guarantee we have the right to do one
-  // fence.  The bucket size means this won't impede us under low
-  // traffic, and this prevents us from doing too many fences under
-  // very high Call traffic.
-  limiter->Wait();
-  // TODO: Figure out a sane way to amortize fences over
-  // multiple domains, if we need to.
-  size_t fences;
-  if (d->TryRunCallbacks(&fences)) {
-    success = true;
-    d->in_cleanup_list_ = false;
-    // this is a Release_AtomicIncrement (ENOFUNC)
-    d->num_queues_.fetch_sub(1, std::memory_order_seq_cst);
-  }
-  limiter->Report(fences);
-
-  return success;
-}
+};
 
 void* run_domain_callbacks_thread(void*) {
   if (Thread_RegisterExternalThread != nullptr) {
@@ -479,10 +480,10 @@ void* run_domain_callbacks_thread(void*) {
     // We will interact with the memory allocator during cleanups.
     tcmalloc::MallocExtension::MarkThreadBusy();
 
-    while (AddNewDomains(&domains) || !domains.empty()) {
+    while (DomainCallbacksRunner::AddNewDomains(&domains) || !domains.empty()) {
       unfinished.clear();
       for (auto d : domains) {
-        if (!RunDomain(d)) unfinished.push_back(d);
+        if (!DomainCallbacksRunner::RunDomain(d)) unfinished.push_back(d);
       }
       unfinished.swap(domains);
       // TODO: adapt this backoff some more interesting way.

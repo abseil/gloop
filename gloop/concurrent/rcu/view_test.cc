@@ -27,7 +27,6 @@
 #include <utility>
 
 #include "absl/log/check.h"
-#include "absl/log/log.h"
 #include "absl/synchronization/notification.h"
 #include "benchmark/benchmark.h"
 #include "gloop/base/sysinfo.h"

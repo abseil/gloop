@@ -18,9 +18,9 @@
 #include "gloop/enforce_gloop_support.h"
 // clang-format on
 
-#include "gloop/concurrent/rcu/view.h"
-
 #include "gloop/concurrent/rcu/global_domain.h"
+#include "gloop/concurrent/rcu/rcu.h"
+#include "gloop/concurrent/rcu/view_advanced.h"
 
 namespace rcu {
 

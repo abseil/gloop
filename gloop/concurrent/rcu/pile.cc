@@ -31,9 +31,8 @@
 #include "absl/base/no_destructor.h"
 #include "absl/debugging/leak_check.h"
 #include "gloop/base/percpu.h"
-#include "gloop/base/percpu_types.h"  // IWYU pragma: keep
+#include "gloop/base/percpu_types.h"
 #include "gloop/base/scoped_sigmask.h"
-#include "gloop/base/signal_util_subtle.h"  // IWYU pragma: keep
 #include "gloop/util/atomic_danger/atomic_danger.h"
 #include "tcmalloc/internal/sysinfo.h"
 

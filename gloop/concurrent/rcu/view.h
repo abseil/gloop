@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <memory>
 #include <type_traits>
+#include <utility>
 
 #include "gloop/concurrent/rcu/global_domain.h"
 #include "gloop/concurrent/rcu/internal.h"  // IWYU pragma: export
