@@ -35,7 +35,6 @@
 #include <string>
 
 #include "gloop/base/scheduling/domain.h"
-#include "gloop/base/scheduling/scheduler.h"
 
 namespace thread {
 
