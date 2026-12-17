@@ -21,26 +21,7 @@ package(
     default_applicable_licenses = ["//gloop:license"],
     default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
-)
-
-cc_library(
-    name = "ordered_semaphore",
-    srcs = ["ordered_semaphore.cc"],
-    hdrs = ["ordered_semaphore.h"],
-    visibility = [
-        "//thread/fiber/semaphore:__subpackages__",
-    ],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop/thread/fiber:select",
-        "@abseil-cpp//absl/base",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/log:die_if_null",
-        "@abseil-cpp//absl/log:vlog_is_on",
-        "@abseil-cpp//absl/synchronization",
-    ],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -51,17 +32,19 @@ cc_library(
     deps = [
         ":ordered_semaphore",
         "//gloop:enforce_gloop_support",
-        "//gloop/thread/fiber",
         "//gloop/thread/fiber:select",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/time",
+        "@abseil-cpp//absl/types:source_location",
+    ],
+    implementation_deps = [
+        "//gloop/thread/fiber",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/synchronization",
-        "@abseil-cpp//absl/time",
-        "@abseil-cpp//absl/types:source_location",
     ],
 )
 
@@ -85,5 +68,27 @@ cc_test(
         "@abseil-cpp//absl/time",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "ordered_semaphore",
+    srcs = ["ordered_semaphore.cc"],
+    hdrs = ["ordered_semaphore.h"],
+    visibility = [
+        "//thread/fiber/semaphore:__subpackages__",
+    ],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "//gloop/thread/fiber:select",
+        "@abseil-cpp//absl/base",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/synchronization",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/log:die_if_null",
+        "@abseil-cpp//absl/log:vlog_is_on",
     ],
 )
