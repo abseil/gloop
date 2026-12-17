@@ -30,7 +30,6 @@
 #include "gloop/base/spinlock.h"
 #include "gloop/perftools/tracing/string_label.h"
 #include "gloop/perftools/tracing/tracing.h"
-#include "gloop/thread/fiber/select.h"
 
 namespace thread {
 

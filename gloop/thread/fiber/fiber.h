@@ -121,12 +121,10 @@
 
 #include "absl/base/attributes.h"
 #include "absl/base/thread_annotations.h"
-#include "absl/flags/flag.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
 #include "gloop/base/context.h"
-#include "gloop/base/scheduling/domain.h"
 #include "gloop/base/scheduling/scheduler.h"
 #include "gloop/thread/fiber/fiber-internal.h"  // IWYU pragma: export
 #include "gloop/thread/fiber/fiber-options.h"

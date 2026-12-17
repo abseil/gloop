@@ -24,7 +24,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <utility>
 
@@ -176,9 +175,6 @@ static Scheduler* absl_nonnull InitTreeScheduler(
   scheduler->Orphan();
   return scheduler;
 }
-
-extern int InternalRequestedStackSizeToStackSizeClass(
-    size_t requested_stack_size, int flag_requested_stack_size);
 
 // static
 const Fiber* FiberHelpers::FiberFromSchedulable(

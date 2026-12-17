@@ -25,7 +25,9 @@ load(
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:private"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -67,9 +69,11 @@ cc_library(
     hdrs = ["arrival-order-scheduler.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":scheduler_types",
         "//gloop:enforce_gloop_support",
         "//gloop/base/scheduling",
+    ],
+    implementation_deps = [
+        ":scheduler_types",
         "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/container:inlined_vector",
     ],
@@ -120,31 +124,12 @@ cc_library(
         "//gloop/base/scheduling",
         "//gloop/util/gtl:intrusive_list",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/functional:any_invocable",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/time:clock_interface",
     ],
-)
-
-cc_library(
-    name = "channel-internal",
-    hdrs = ["channel-internal.h"],
-    visibility = [
-        "//gloop/thread/fiber:__subpackages__",
-    ],
-    deps = [
-        ":select",
-        ":select-internal",
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/container:chunked_queue",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/synchronization",
-    ],
+    implementation_deps = ["@abseil-cpp//absl/log:check"],
 )
 
 cc_test(
@@ -175,6 +160,24 @@ cc_test(
 )
 
 cc_library(
+    name = "channel-internal",
+    hdrs = ["channel-internal.h"],
+    visibility = [
+        "//gloop/thread/fiber:__subpackages__",
+    ],
+    deps = [
+        ":select",
+        ":select-internal",
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/container:chunked_queue",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/synchronization",
+    ],
+)
+
+cc_library(
     name = "fiber",
     srcs = [
         "bundle.cc",
@@ -192,76 +195,69 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        ":arrival-order-scheduler",
-        ":channel",
         ":fiber-internal",
         ":fiber-options",
         ":fiber_cc_proto",
-        ":fifolifo-schedulers",
-        ":futex-domain",
         ":per-domain-counters",
-        ":scheduler_types",
         ":select",
         ":selectables",
         "//gloop:enforce_gloop_support",
+        "//gloop/base:context",
+        "//gloop/base/scheduling",
+        "//gloop/util/gtl:intrusive_list",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+        "@abseil-cpp//absl/time:clock_interface",
+    ],
+    implementation_deps = [
+        ":channel",
+        ":fifolifo-schedulers",
+        ":futex-domain",
         "//gloop/base:cancellation_coloring",
         "//gloop/base:config",
-        "//gloop/base:context",
         "//gloop/base:googleinit",
         "//gloop/base:static_threadlocal",
         "//gloop/base:sysinfo",
         "//gloop/base:thread_identity",
-        "//gloop/base:walltime",
-        "//gloop/base/scheduling",
         "//gloop/thread",
-        "//gloop/thread:config",
         "//gloop/thread:os_semaphore",
         "//gloop/thread:thread_name",
         "//gloop/thread/fiber/internal:fiber_thread_pool",
         "//gloop/util/functional:with_context",
-        "//gloop/util/gtl:intrusive_list",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:config",
-        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/base:raw_logging_internal",
-        "@abseil-cpp//absl/container:fixed_array",
-        "@abseil-cpp//absl/container:inlined_vector",
         "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/functional:any_invocable",
         "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/synchronization:kernel_timeout_internal",
-        "@abseil-cpp//absl/time",
-        "@abseil-cpp//absl/time:clock_interface",
-    ],
+    ] + select({
+        "//conditions:default": [],
+    }),
 )
 
-cc_library(
-    name = "fiber-internal",
-    srcs = ["fiber-internal.cc"],
-    hdrs = ["fiber-internal.h"],
-    visibility = [
-        "//gloop/thread/fiber:__subpackages__",
-        "//gloop/thread/fiber/internal:__subpackages__",
-    ],
+cc_test(
+    name = "bundle_test",
+    srcs = ["bundle_test.cc"],
+    linkstatic = 1,
+    visibility = ["//waymo/os/bfc:__subpackages__"],
     deps = [
-        ":fiber-options",
-        ":fiber_cc_proto",
-        "//gloop:enforce_gloop_support",
-        "//gloop/base:thread_identity",
-        "//gloop/base:walltime",
-        "//gloop/base/scheduling",
-        "//gloop/base/scheduling:low-level-support",
+        ":fiber",
+        ":select",
+        "//gloop:gloop_test_main",
+        "//gloop/base:context",
         "//gloop/thread",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
     ],
 )
 
@@ -335,24 +331,6 @@ cc_test(
     }),
 )
 
-cc_test(
-    name = "bundle_test",
-    srcs = ["bundle_test.cc"],
-    linkstatic = 1,
-    visibility = ["//waymo/os/bfc:__subpackages__"],
-    deps = [
-        ":fiber",
-        ":select",
-        "//gloop:gloop_test_main",
-        "//gloop/base:context",
-        "//gloop/thread",
-        "@abseil-cpp//absl/synchronization",
-        "@abseil-cpp//absl/time",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
 [
     cc_test(
         name = "pthread-domain" + suffix + "_test",
@@ -390,19 +368,25 @@ cc_test(
 )
 
 cc_library(
-    name = "fifolifo-schedulers",
-    srcs = ["fifolifo-schedulers.cc"],
-    hdrs = ["fifolifo-schedulers.h"],
-    visibility = ["//visibility:public"],
+    name = "fiber-internal",
+    srcs = ["fiber-internal.cc"],
+    hdrs = ["fiber-internal.h"],
+    visibility = [
+        "//gloop/thread/fiber:__subpackages__",
+        "//gloop/thread/fiber/internal:__subpackages__",
+    ],
     deps = [
-        ":scheduler_types",
+        ":fiber_cc_proto",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:spinlock",
         "//gloop/base/scheduling",
-        "//gloop/base/scheduling:scheduling_mode",
+        "//gloop/thread",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/time",
+    ],
+    implementation_deps = [
+        "//gloop/base:walltime",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/base:raw_logging_internal",
-        "@abseil-cpp//absl/container:inlined_vector",
     ],
 )
 
@@ -414,20 +398,22 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "//gloop/base:arena",
         "//gloop/base:context",
-        "//gloop/concurrent/percpu:counting_mutex",
-        "//gloop/strings:arena-string",
-        "//gloop/strings:keyed_intern_table",
-        "//gloop/thread",
-        "//gloop/thread/fiber/internal:fiber_thread_options",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+    implementation_deps = [
+        "//gloop/base:arena",
+        "//gloop/strings:arena-string",
+        "//gloop/thread",
+        "//gloop/thread/fiber/internal:fiber_thread_options",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/synchronization",
+    ] + [
+        "//gloop/concurrent/percpu:counting_mutex",
     ],
 )
 
@@ -459,6 +445,24 @@ cc_proto_library(
 )
 
 cc_library(
+    name = "fifolifo-schedulers",
+    srcs = ["fifolifo-schedulers.cc"],
+    hdrs = ["fifolifo-schedulers.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "//gloop/base/scheduling",
+    ],
+    implementation_deps = [
+        "//gloop/base:spinlock",
+        "//gloop/base/scheduling:scheduling_mode",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:raw_logging_internal",
+        "@abseil-cpp//absl/container:inlined_vector",
+    ],
+)
+
+cc_library(
     name = "futex-domain",
     srcs = ["futex-domain.cc"],
     hdrs = ["futex-domain.h"],
@@ -469,19 +473,24 @@ cc_library(
     ],
     deps = [
         "//gloop:enforce_gloop_support",
-        "//gloop/base:futex",
         "//gloop/base/scheduling",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+    implementation_deps = [
         "//gloop/thread",
-        "//gloop/thread:stack_reclaimer",
         "//gloop/thread/fiber/internal:fiber-domain-support",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/synchronization:kernel_timeout_internal",
         "@abseil-cpp//absl/time",
-    ],
+    ] + select({
+        "//conditions:default": [
+            "//gloop/base:futex",
+            "//gloop/thread:stack_reclaimer",
+        ],
+    }),
 )
 
 cc_test(
@@ -507,84 +516,20 @@ cc_library(
 )
 
 cc_library(
-    name = "probabilistic_test_util",
-    testonly = 1,
-    hdrs = ["probabilistic_test_util.h"],
-    visibility = [
-        "//gloop/thread/fiber:__subpackages__",
-    ],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop:gloop_test_main",
-        "@abseil-cpp//absl/log",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_test(
-    name = "probabilistic_test_util_test",
-    srcs = ["probabilistic_test_util_test.cc"],
-    deps = [
-        ":probabilistic_test_util",
-        "//gloop:gloop_test_main",
-        "@abseil-cpp//absl/log",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
-    name = "scheduler_types",
-    srcs = ["scheduler-types.cc"],
-    hdrs = ["scheduler-types.h"],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "//gloop/base/scheduling",
-        "//gloop/util/atomic_danger",
-        "@abseil-cpp//absl/base",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/base:raw_logging_internal",
-        "@abseil-cpp//absl/base:spinlock_wait",
-        "@abseil-cpp//absl/container:fixed_array",
-    ],
-)
-
-cc_test(
-    name = "scheduler-types_test",
-    srcs = ["scheduler-types_test.cc"],
-    deps = [
-        ":scheduler_types",
-        "//gloop:gloop_test_main",
-        "//gloop/base:callback",
-        "//gloop/thread",
-        "//gloop/util/functional:to_callback",
-        "@abseil-cpp//absl/base",
-        "@abseil-cpp//absl/functional:bind_front",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/synchronization",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
-    ],
-)
-
-cc_library(
     name = "priority_admission_scheduler",
     srcs = ["priority_admission_scheduler.cc"],
     hdrs = ["priority_admission_scheduler.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":scheduler_types",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:raw_logging",
         "//gloop/base:spinlock",
         "//gloop/base/scheduling",
-        "//gloop/base/scheduling:low-level-support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/container:fixed_array",
-        "@abseil-cpp//absl/log",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/log:vlog_is_on",
     ],
@@ -611,6 +556,68 @@ cc_test(
 )
 
 cc_library(
+    name = "probabilistic_test_util",
+    testonly = 1,
+    hdrs = ["probabilistic_test_util.h"],
+    visibility = [
+        "//gloop/thread/fiber:__subpackages__",
+    ],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/log",
+    ],
+)
+
+cc_test(
+    name = "probabilistic_test_util_test",
+    srcs = ["probabilistic_test_util_test.cc"],
+    deps = [
+        ":probabilistic_test_util",
+        "//gloop:gloop_test_main",
+        "@abseil-cpp//absl/log",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
+    name = "scheduler_types",
+    srcs = ["scheduler-types.cc"],
+    hdrs = ["scheduler-types.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "//gloop/base/scheduling",  # build_cleaner: keep -- alwayslink dep; preserve link order
+        "@abseil-cpp//absl/container:fixed_array",
+    ],
+    implementation_deps = [
+        "//gloop/util/atomic_danger",
+        "@abseil-cpp//absl/base",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:raw_logging_internal",
+        "@abseil-cpp//absl/base:spinlock_wait",
+    ],
+)
+
+cc_test(
+    name = "scheduler-types_test",
+    srcs = ["scheduler-types_test.cc"],
+    deps = [
+        ":scheduler_types",
+        "//gloop:gloop_test_main",
+        "//gloop/base:callback",
+        "//gloop/thread",
+        "//gloop/util/functional:to_callback",
+        "@abseil-cpp//absl/base",
+        "@abseil-cpp//absl/functional:bind_front",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/synchronization",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "select",
     srcs = ["select.cc"],
     hdrs = ["select.h"],
@@ -618,18 +625,19 @@ cc_library(
     deps = [
         ":select-internal",
         "//gloop:enforce_gloop_support",
-        "//gloop/base/scheduling",
-        "//gloop/perftools/tracing",
         "//gloop/perftools/tracing:tracing_base",
-        "//gloop/util/random:shared_bit_gen",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/container:fixed_array",
         "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/random",
-        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/time:clock_interface",
         "@abseil-cpp//absl/types:source_location",
+    ],
+    implementation_deps = [
+        "//gloop/perftools/tracing",
+        "//gloop/util/random:shared_bit_gen",
+        "@abseil-cpp//absl/container:fixed_array",
+        "@abseil-cpp//absl/random",
+        "@abseil-cpp//absl/synchronization",
     ],
 )
 
@@ -655,18 +663,19 @@ cc_library(
     hdrs = ["selectables.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":select",
         ":select-internal",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:cancellation_coloring",
         "//gloop/base:spinlock",
-        "//gloop/perftools/tracing",
         "//gloop/perftools/tracing:trace_source_location",
         "//gloop/perftools/tracing:tracing_base",
         "@abseil-cpp//absl/base:config",
+        "@abseil-cpp//absl/log:check",
+    ],
+    implementation_deps = [
+        "//gloop/base:cancellation_coloring",
+        "//gloop/perftools/tracing",
         "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/synchronization",
     ],
 )
@@ -676,14 +685,14 @@ cc_library(
     testonly = 1,
     srcs = ["selectables_test.cc"],
     visibility = ["//thread/fiber:__pkg__"],
-    deps = [
+    deps = ["//gloop:enforce_gloop_support"],
+    implementation_deps = [
         ":fiber",
         ":fiber-internal",
         ":fiber-options",
         ":probabilistic_test_util",
         ":select",
         ":selectables",
-        "//gloop:enforce_gloop_support",
         "//gloop:gloop_test_main",
         "//gloop/base:cancellation_coloring",
         "//gloop/base:context",
