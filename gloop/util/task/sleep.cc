@@ -20,8 +20,6 @@
 
 #include "gloop/util/task/sleep.h"
 
-#include <stddef.h>
-
 #include <algorithm>
 
 #include "absl/functional/bind_front.h"

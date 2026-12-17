@@ -55,11 +55,11 @@
 #include "absl/time/time.h"
 #include "gloop/thread/config.h"
 #include "gloop/thread/executor.h"
-#include "gloop/thread/fiber/select.h"
 #include "gloop/util/task/task.h"
 #include "google/protobuf/arena.h"
 
 #if THREAD_HAVE_FIBER
+#include "gloop/thread/fiber/select.h"
 #include "gloop/thread/fiber/selectables.h"
 #else
 #include "absl/synchronization/notification.h"

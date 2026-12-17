@@ -20,6 +20,7 @@
 
 #include "gloop/util/task/task.h"
 
+#include <stddef.h>
 #include <stdio.h>
 
 #include <atomic>

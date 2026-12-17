@@ -209,8 +209,6 @@
 
 ABSL_DECLARE_FLAG(bool, task_legacy_capture_context);
 
-class TraceContext;
-
 namespace thread {
 class Executor;
 }

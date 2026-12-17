@@ -65,6 +65,8 @@
 // ```
 //
 // Note that `absl::IsOk()` works with non-canonical error spaces.
+#include <utility>
+
 #include "gloop/util/status/status_macros.h"  // IWYU pragma: export
 #include "gloop/util/task/status_matchers_internal.h"
 #include "gmock/gmock.h"
