@@ -29,10 +29,12 @@ cc_library(
     srcs = ["best-fit-allocator.cc"],
     hdrs = ["best-fit-allocator.h"],
     deps = [
-        ":block-allocator",
         ":size-based-allocator",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
+    ],
+    implementation_deps = [
+        ":block-allocator",
         "@abseil-cpp//absl/log:check",
     ],
     alwayslink = 1,
@@ -70,10 +72,12 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:btree",
+        "@abseil-cpp//absl/synchronization",
+    ],
+    implementation_deps = [
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/synchronization",
     ],
 )
 

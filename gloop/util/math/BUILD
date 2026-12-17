@@ -32,9 +32,9 @@ cc_library(
     hdrs = ["constant_divisor.h"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/numeric:int128",
     ],
+    implementation_deps = ["@abseil-cpp//absl/log:check"],
 )
 
 cc_test(
@@ -86,12 +86,14 @@ cc_library(
     hdrs = ["kendalls-tau.h"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/types:span",
+    ],
+    implementation_deps = [
         "//gloop/util/gtl:c_memcpy",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/container:fixed_array",
         "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:span",
     ],
 )
 
@@ -171,6 +173,8 @@ cc_library(
         ":mathutil",
         "//gloop:enforce_gloop_support",
         "//gloop/util/bits",
+    ],
+    implementation_deps = [
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log:check",

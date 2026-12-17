@@ -139,8 +139,10 @@ cc_library(
     hdrs = ["env.h"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/strings",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/synchronization",
     ],
 )
@@ -761,10 +763,12 @@ cc_library(
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:hardening",
         "@abseil-cpp//absl/base:nullability",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/strings:str_format",
         "@tcmalloc//tcmalloc:malloc_extension",
+    ],
+    implementation_deps = [
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
     ],
 )
 
@@ -792,11 +796,11 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/types:source_location",
     ],
+    implementation_deps = ["@abseil-cpp//absl/log"],
 )
 
 cc_test(
@@ -1141,17 +1145,19 @@ cc_library(
     srcs = ["float128.cc"],
     hdrs = ["float128.h"],
     deps = [
-        ":c_memmove",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:config",
-        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/container:inlined_vector",
         "@abseil-cpp//absl/numeric:int128",
-        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:span",
         "@googletest//:gtest_prod",
+    ],
+    implementation_deps = [
+        ":c_memmove",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/types:span",
     ],
 )
 
@@ -1228,8 +1234,6 @@ cc_library(
     srcs = ["message_hasher.cc"],
     hdrs = ["message_hasher.h"],
     deps = [
-        ":c_memcmp",
-        ":unique_array",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_map",
@@ -1240,12 +1244,16 @@ cc_library(
         "@abseil-cpp//absl/container:node_hash_set",
         "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:string_view",
+        "@protobuf//:protobuf_lite",
+    ],
+    implementation_deps = [
+        ":c_memcmp",
+        ":unique_array",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:cord",
         "@abseil-cpp//absl/strings:resize_and_overwrite",
-        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/types:span",
-        "@protobuf//:protobuf_lite",
         "@protobuf//src/google/protobuf/io",
     ],
 )

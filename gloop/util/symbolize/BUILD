@@ -60,8 +60,8 @@ cc_library(
     hdrs = ["demangle.h"],
     copts = COPTS,
     features = ["-use_header_modules"],
-    deps = [
-        "//gloop:enforce_gloop_support",
+    deps = ["//gloop:enforce_gloop_support"],
+    implementation_deps = [
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/debugging:demangle_rust",
     ],
@@ -101,6 +101,9 @@ cc_library(
     deps = [
         ":symbol_map_sink",
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/strings",
+    ],
+    implementation_deps = [
         "//gloop/base:commandlineflags",
         "//gloop/base:port",
         "//gloop/testing/production_stub:testvalue",
@@ -109,7 +112,6 @@ cc_library(
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/numeric:bits",
-        "@abseil-cpp//absl/strings",
         "@zlib",
     ],
 )
@@ -171,8 +173,6 @@ cc_library(
     copts = COPTS,
     features = ["-use_header_modules"],
     deps = [
-        ":demangle",
-        ":elf_reader",
         ":symbol_map_sink",
         "//gloop:enforce_gloop_support",
         "//gloop/base:arena",
@@ -183,22 +183,29 @@ cc_library(
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/hash",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+    ],
+    implementation_deps = [
+        ":demangle",
         "@abseil-cpp//absl/debugging:debugging_internal",
         "@abseil-cpp//absl/debugging:stacktrace",
         "@abseil-cpp//absl/debugging:symbolize",
-        "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/functional:any_invocable",
         "@abseil-cpp//absl/functional:function_ref",
-        "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/strings:string_view",
-        "@abseil-cpp//absl/types:span",
-    ],
+    ] + select({
+        "//conditions:default": [
+            ":elf_reader",
+        ],
+    }),
 )
 
 RO_SEGMENT = [
@@ -280,10 +287,10 @@ cc_library(
     copts = ["-fbasic-block-sections=all"],
     target_compatible_with = ["@platforms//cpu:x86_64"],
     deps = [
-        ":symbolize",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
     ],
+    implementation_deps = [":symbolize"],
 )
 
 cc_test(

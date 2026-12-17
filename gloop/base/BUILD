@@ -700,6 +700,7 @@ cc_test(
     ],
     deps = [
         ":callback",
+        ":futex",
         ":init_google",
         ":log_file_flags",
         ":percpu",

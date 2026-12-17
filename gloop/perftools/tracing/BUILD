@@ -175,8 +175,10 @@ cc_library(
     visibility = [":internal_visibility"],
     deps = [
         ":trace_event_listener",
-        ":tracing_base",
         "//gloop:enforce_gloop_support",
+    ],
+    implementation_deps = [
+        ":tracing_base",
         "@abseil-cpp//absl/base:no_destructor",
     ],
 )
@@ -204,9 +206,11 @@ cc_library(
     ],
     deps = [
         ":trace_event_listener",
-        ":trace_source_location",
         ":tracing_base",
         "//gloop:enforce_gloop_support",
+    ],
+    implementation_deps = [
+        ":trace_source_location",
         "//gloop/base:examine_stack",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
@@ -261,11 +265,13 @@ cc_library(
         ":trace_source_location",
         ":tracing_base",
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+    ],
+    implementation_deps = [
         "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:tracing_internal",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/status",
     ],
 )
 
@@ -409,12 +415,14 @@ cc_library(
         ":internal_visibility",
     ],
     deps = [
-        ":multiplex_trace_event_listener",
-        ":noop_trace_event_listener",
         ":trace_event_listener",
         ":trace_source_location",
         ":tracing_base",
         "//gloop:enforce_gloop_support",
+    ],
+    implementation_deps = [
+        ":multiplex_trace_event_listener",
+        ":noop_trace_event_listener",
         "@abseil-cpp//absl/log",
     ],
 )

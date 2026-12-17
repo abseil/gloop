@@ -38,15 +38,17 @@ cc_library(
     deps = [
         ":task",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:callback",
         "//gloop/concurrent/barrier:incremental_barrier",
         "//gloop/thread",
-        "//gloop/util/functional:to_callback",
-        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:any_invocable",
-        "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
+    ],
+    implementation_deps = [
+        "//gloop/base:callback",
+        "//gloop/util/functional:to_callback",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/synchronization",
     ],
 )
@@ -78,14 +80,16 @@ cc_library(
         "//conditions:default": [],
     }),
     deps = [
-        ":task",
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/time",
+    ],
+    implementation_deps = [
+        ":task",
         "//gloop/base:walltime",
         "//gloop/thread",
         "//gloop/thread:thread_manager",
         "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/time",
     ],
 )
 
@@ -117,10 +121,8 @@ cc_library(
     deps = [
         ":task",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:context",
         "//gloop/thread",
         "//gloop/thread:config",
-        "//gloop/thread/fiber",
         "//gloop/thread/fiber:select",
         "//gloop/thread/fiber:selectables",
         "@abseil-cpp//absl/base:nullability",
@@ -128,6 +130,10 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@protobuf//:protobuf_lite",
+    ],
+    implementation_deps = [
+        "//gloop/base:context",
+        "//gloop/thread/fiber",
     ],
 )
 
@@ -169,22 +175,24 @@ cc_library(
         "//gloop/base:spinlock",
         "//gloop/perftools/tracing:trace_source_location",
         "//gloop/perftools/tracing:tracing_base",
-        "//gloop/thread",
         "//gloop/util/functional:from_callback",
         "//gloop/util/functional:transitional",
-        "//gloop/util/functional:with_context",
-        "//gloop/util/random:shared_bit_gen",
-        "//gloop/util/refcount:reference_counted",
-        "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:inlined_vector",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/functional:any_invocable",
-        "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/strings:str_format",
         "@protobuf//:protobuf_lite",
+    ],
+    implementation_deps = [
+        "//gloop/thread",
+        "//gloop/util/functional:with_context",
+        "//gloop/util/random:shared_bit_gen",
+        "//gloop/util/refcount:reference_counted",
+        "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/functional:bind_front",
+        "@abseil-cpp//absl/strings:str_format",
     ],
 )
 
