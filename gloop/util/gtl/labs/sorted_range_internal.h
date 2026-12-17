@@ -29,7 +29,7 @@
 #include "absl/container/fixed_array.h"
 #include "gloop/util/gtl/iterator_adaptors.h"
 
-// IWYU pragma: private, include "util/gtl/labs/sorted_range.h"
+// IWYU pragma: private, include "gloop/util/gtl/labs/sorted_range.h"
 
 namespace gtl::labs::internal_sorted_range {
 

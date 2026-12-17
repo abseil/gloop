@@ -23,6 +23,7 @@ package(
     default_applicable_licenses = ["//gloop:license"],
     default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
