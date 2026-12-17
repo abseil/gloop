@@ -259,6 +259,14 @@ class ContextBuilder {
   // Uses the supplied TraceContext, overriding that of the base context.
   ContextBuilder& set_trace_context(TraceContext tc);
 
+  // Drops causality tracing (`TraceEventListener`s) from this context while
+  // preserving distributed trace propagation and all other context fields.
+  // Intended for detached background work that does not synchronize back to
+  // the caller or affect caller-visible latency. Prefer constructing from
+  // `base::CurrentContext()` rather than `Context::kThread` when calling this
+  // to avoid recording an implied "Spawn" causality event.
+  ContextBuilder& WithoutCausality();
+
   // Uses the supplied deadline, overriding that of the base context.
   ContextBuilder& set_deadline(absl::Time deadline);
 
@@ -283,6 +291,7 @@ class ContextBuilder {
 
  private:
   Context context_;
+  bool strip_causality_ = false;
 
   // We are not copyable.
   ContextBuilder(const ContextBuilder&) = delete;

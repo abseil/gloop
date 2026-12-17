@@ -348,6 +348,11 @@ ContextBuilder& ContextBuilder::set_trace_context(TraceContext tc) {
   return *this;
 }
 
+ContextBuilder& ContextBuilder::WithoutCausality() {
+  strip_causality_ = true;
+  return *this;
+}
+
 ContextBuilder& ContextBuilder::set_deadline(const absl::Time deadline) {
   context_.set_deadline(deadline);
   return *this;
@@ -358,7 +363,14 @@ ContextBuilder& ContextBuilder::set_census_handle(CensusHandle handle) {
   return *this;
 }
 
-Context ContextBuilder::BuildValue() { return std::move(context_); }
+Context ContextBuilder::BuildValue() {
+#if BASE_HAVE_TRACECONTEXT
+  if (strip_causality_) {
+    context_.tc_.SetSyncContext(TraceContext::SyncContext::Access(), {});
+  }
+#endif
+  return std::move(context_);
+}
 
 absl::Time Context::deadline() const { return deadline_; }
 

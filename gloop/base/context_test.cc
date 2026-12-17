@@ -54,6 +54,7 @@
 #include "gloop/perftools/tracing/string_label.h"
 #include "gloop/perftools/tracing/test_only_access.h"
 #include "gloop/perftools/tracing/tracing_base.h"
+#include "gloop/perftools/tracing/with_trace_event_listener.h"
 #include "gloop/thread/thread.h"
 #include "gloop/thread/thread_options.h"
 #include "gloop/thread/threadpool.h"
@@ -71,6 +72,7 @@ using perftools::tracing::kNoSyncId;
 using perftools::tracing::MockTraceEventListener;
 using perftools::tracing::StringRef;
 using perftools::tracing::SyncId;
+using perftools::tracing::WithTraceEventListener;
 using perftools::tracing::testing::TestOnlyAccess;
 using ::testing::_;
 using ::testing::Eq;

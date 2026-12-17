@@ -39,6 +39,7 @@
 class TraceContext;
 namespace base {
 class Context;
+class ContextBuilder;
 }  // namespace base
 namespace perftools::tracing {
 template <typename T>
@@ -690,6 +691,7 @@ class SyncContext::Access {
   constexpr Access() noexcept;
   friend class ::TraceContext;
   friend class ::base::Context;
+  friend class ::base::ContextBuilder;
 
   template <typename T>
   friend class ::perftools::tracing::TraceSpan;
