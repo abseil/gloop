@@ -23,7 +23,9 @@ load(
 
 package(
     default_applicable_licenses = ["//gloop:license"],
+    default_hdrs_check = "strict",
     default_visibility = ["//visibility:public"],
+    features = ["header_modules"],
 )
 
 cc_library(
@@ -33,15 +35,17 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/base:callback",
-        "//gloop/base:varsetter",
         "//gloop/thread",
-        "//gloop/util/functional:to_callback",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:any_invocable",
-        "@abseil-cpp//absl/functional:bind_front",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
+    ],
+    implementation_deps = [
+        "//gloop/base:varsetter",
+        "//gloop/util/functional:to_callback",
+        "@abseil-cpp//absl/functional:bind_front",
+        "@abseil-cpp//absl/log",
     ],
 )
 

@@ -20,8 +20,6 @@
 
 #include "gloop/concurrent/executors/loop_executor.h"
 
-#include <stddef.h>
-
 #include <utility>
 
 #include "absl/base/thread_annotations.h"
@@ -68,7 +66,6 @@ class ABSL_SCOPED_LOCKABLE LoopExecutor::ScopedLoopRunningRegion {
 LoopExecutor::LoopExecutor()
     : loop_running_(false),
       loop_should_exit_(false),
-      ready_to_run_(false),
       add_after_helper_(
           nullptr, absl::bind_front(&LoopExecutor::CompleteAddAfter, this)) {}
 
@@ -136,9 +133,7 @@ void LoopExecutor::Loop() {
     return;
   }
   while (true) {
-    ready_to_run_ = true;
     mu_.Await(absl::Condition(this, &LoopExecutor::WorkAvailable));
-    ready_to_run_ = false;
     if (loop_should_exit_) {
       // Reset for next loop.
       loop_should_exit_ = false;

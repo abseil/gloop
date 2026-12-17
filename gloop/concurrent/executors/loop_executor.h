@@ -32,8 +32,6 @@
 #include "gloop/thread/add_after_helper.h"
 #include "gloop/thread/executor.h"
 
-class TimedCall;
-
 namespace concurrent {
 
 // Allows you to turn one thread into an Executor.  This can be useful
@@ -123,9 +121,6 @@ class LoopExecutor : public thread::Executor {
   // True when MakeLoopExit() has been called, and no Loop() call
   // has exited due to that call yet.
   bool loop_should_exit_ ABSL_GUARDED_BY(mu_);
-  // True while a thread is blocked in Loop() waiting for a closure
-  // to be added.
-  bool ready_to_run_ ABSL_GUARDED_BY(mu_);
   // The list may not contain NULL closures.
   std::deque<Closure*> work_queue_ ABSL_GUARDED_BY(mu_);
   // Provides a shutdown-safe implementation of AddAfter().
