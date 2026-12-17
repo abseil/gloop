@@ -48,6 +48,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "benchmark/benchmark.h"
+#include "fuzztest/fuzztest.h"
 #include "gloop/util/gtl/interval.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -58,6 +59,9 @@ namespace {
 using ::testing::ElementsAre;
 using ::testing::ElementsAreArray;
 using ::testing::IsEmpty;
+using ::testing::TestParamInfo;
+using ::testing::TestWithParam;
+using ::testing::Values;
 
 class IntervalSetTest : public testing::Test {
  protected:
@@ -464,6 +468,343 @@ TEST_F(IntervalSetTest, IntervalSetUnion) {
                     830, 870, 1000, 1100, 1230, 1270, 1830, 1900, 2000, 2100,
                     2200, 2250, 2270));
 }
+
+template <typename T, typename Allocator>
+IntervalSet<T, Allocator> ReferenceUnion(const IntervalSet<T, Allocator>& a,
+                                         const IntervalSet<T, Allocator>& b) {
+  IntervalSet<T, Allocator> result = a;
+  for (const Interval<T>& interval : b) {
+    result.Add(interval);
+  }
+  return result;
+}
+
+template <typename T, typename Allocator>
+bool HasValidInvariants(const IntervalSet<T, Allocator>& set) {
+  auto prev = set.end();
+  for (auto it = set.begin(); it != set.end(); ++it) {
+    if (it->start() >= it->limit()) return false;
+    if (prev != set.end() && prev->limit() >= it->start()) return false;
+    prev = it;
+  }
+  return true;
+}
+
+IntervalSet<int> MakeStridedSet(int count, int start, int stride, int width) {
+  IntervalSet<int> set;
+  for (int i = 0; i < count; ++i) {
+    const int lo = start + i * stride;
+    set.Add(lo, lo + width);
+  }
+  return set;
+}
+
+template <typename T>
+IntervalSet<T> MakeIntervalSet(const std::vector<std::pair<T, T>>& pairs) {
+  IntervalSet<T> set;
+  for (const auto& [first, second] : pairs) {
+    if (first < second) {
+      set.Add(first, second);
+    } else {
+      set.Add(second, first);
+    }
+  }
+  return set;
+}
+
+TEST(IntervalSetUnionTest, EmptyWithSelf) {
+  IntervalSet<int> empty;
+  empty.Union(empty);
+  EXPECT_THAT(empty, IsEmpty());
+}
+
+TEST(IntervalSetUnionTest, BothEmpty) {
+  IntervalSet<int> dst;
+  dst.Union(IntervalSet<int>());
+  EXPECT_THAT(dst, IsEmpty());
+}
+
+TEST(IntervalSetUnionTest, EmptyDestination) {
+  const IntervalSet<int> src{{10, 20}, {30, 40}};
+  IntervalSet<int> dst;
+  dst.Union(src);
+  EXPECT_EQ(dst, src);
+}
+
+TEST(IntervalSetUnionTest, EmptySource) {
+  IntervalSet<int> dst{{10, 20}, {30, 40}};
+  dst.Union(IntervalSet<int>());
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(10, 20), Interval<int>(30, 40)));
+}
+
+TEST(IntervalSetUnionTest, IdenticalSets) {
+  const IntervalSet<int> src{{10, 20}, {30, 40}};
+  IntervalSet<int> dst = src;
+  dst.Union(src);
+  EXPECT_EQ(dst, src);
+}
+
+TEST(IntervalSetUnionTest, DisjointAppend) {
+  IntervalSet<int> dst{{10, 20}, {30, 40}};
+  dst.Union(IntervalSet<int>{{50, 60}, {70, 80}});
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(10, 20), Interval<int>(30, 40),
+                               Interval<int>(50, 60), Interval<int>(70, 80)));
+}
+
+TEST(IntervalSetUnionTest, DisjointPrepend) {
+  IntervalSet<int> dst{{50, 60}, {70, 80}};
+  dst.Union(IntervalSet<int>{{10, 20}, {30, 40}});
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(10, 20), Interval<int>(30, 40),
+                               Interval<int>(50, 60), Interval<int>(70, 80)));
+}
+
+TEST(IntervalSetUnionTest, AdjacentAppendCoalesces) {
+  IntervalSet<int> dst{{10, 20}, {30, 40}};
+  dst.Union(IntervalSet<int>{{40, 50}, {60, 70}});
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(10, 20), Interval<int>(30, 50),
+                               Interval<int>(60, 70)));
+}
+
+TEST(IntervalSetUnionTest, AdjacentPrependCoalesces) {
+  IntervalSet<int> dst{{40, 50}, {60, 70}};
+  dst.Union(IntervalSet<int>{{10, 20}, {30, 40}});
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(10, 20), Interval<int>(30, 50),
+                               Interval<int>(60, 70)));
+}
+
+TEST(IntervalSetUnionTest, TailExtensionAndAppend) {
+  IntervalSet<int> dst{{10, 20}, {30, 40}};
+  dst.Union(IntervalSet<int>{{35, 45}, {50, 60}, {70, 80}});
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(10, 20), Interval<int>(30, 45),
+                               Interval<int>(50, 60), Interval<int>(70, 80)));
+}
+
+TEST(IntervalSetUnionTest, WideIntervalExtendedOnBothEndsWithContained) {
+  IntervalSet<int> dst{{10, 100}};
+  dst.Union(IntervalSet<int>{{5, 20}, {30, 40}, {50, 60}, {95, 110}});
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(5, 110)));
+}
+
+TEST(IntervalSetUnionTest, SourceSubsumedByDestination) {
+  IntervalSet<int> dst{{10, 50}, {60, 100}};
+  dst.Union(IntervalSet<int>{{10, 20}, {25, 35}, {40, 50}, {60, 100}});
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(10, 50), Interval<int>(60, 100)));
+}
+
+TEST(IntervalSetUnionTest, SmallIntoLargeDisjointAndPastEnd) {
+  const IntervalSet<int> dst =
+      MakeStridedSet(32, /*start=*/0, /*stride=*/10, /*width=*/4);
+  const IntervalSet<int> src{{155, 158}, {500, 510}};
+  IntervalSet<int> actual = dst;
+  actual.Union(src);
+  EXPECT_TRUE(HasValidInvariants(actual));
+  EXPECT_EQ(actual, ReferenceUnion(dst, src));
+}
+
+TEST(IntervalSetUnionTest, SmallIntoLargeContainedAndSameStart) {
+  const IntervalSet<int> dst =
+      MakeStridedSet(32, /*start=*/0, /*stride=*/10, /*width=*/4);
+  const IntervalSet<int> src{{10, 12}, {100, 108}};
+  IntervalSet<int> actual = dst;
+  actual.Union(src);
+  EXPECT_TRUE(HasValidInvariants(actual));
+  EXPECT_EQ(actual, ReferenceUnion(dst, src));
+}
+
+struct SingleIntervalCase {
+  std::string name;
+  Interval<int> interval;
+  std::vector<Interval<int>> expected;
+};
+
+using IntervalSetUnionSingleIntervalTest = TestWithParam<SingleIntervalCase>;
+
+TEST_P(IntervalSetUnionSingleIntervalTest, Forward) {
+  IntervalSet<int> dst{{10, 20}, {30, 40}, {50, 60}};
+  dst.Union(IntervalSet<int>(GetParam().interval));
+  EXPECT_THAT(dst, ElementsAreArray(GetParam().expected));
+}
+
+TEST_P(IntervalSetUnionSingleIntervalTest, Reverse) {
+  IntervalSet<int> dst(GetParam().interval);
+  dst.Union(IntervalSet<int>{{10, 20}, {30, 40}, {50, 60}});
+  EXPECT_THAT(dst, ElementsAreArray(GetParam().expected));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    BoundaryCases, IntervalSetUnionSingleIntervalTest,
+    Values(SingleIntervalCase{"StrictlyBefore",
+                              {0, 5},
+                              {{0, 5}, {10, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "AdjacentBeforeFirst", {5, 10}, {{5, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "OverlapsLowEnd", {5, 15}, {{5, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "SameStartNarrower", {10, 15}, {{10, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "ExactMatch", {10, 20}, {{10, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "SameStartWider", {10, 25}, {{10, 25}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "StrictlyInside", {12, 18}, {{10, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "SameLimitNarrower", {15, 20}, {{10, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "SameLimitWider", {5, 20}, {{5, 20}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "OverlapsHighEnd", {15, 25}, {{10, 25}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "AdjacentAfterFirst", {20, 25}, {{10, 25}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{"StrictlyBetween",
+                              {22, 28},
+                              {{10, 20}, {22, 28}, {30, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "BridgesTwoAdjacent", {20, 30}, {{10, 40}, {50, 60}}},
+           SingleIntervalCase{
+               "BridgesTwoOverlapping", {15, 35}, {{10, 40}, {50, 60}}},
+           SingleIntervalCase{"BridgesAllThree", {15, 55}, {{10, 60}}},
+           SingleIntervalCase{"SpansAllThree", {0, 70}, {{0, 70}}},
+           SingleIntervalCase{
+               "AdjacentAfterLast", {60, 65}, {{10, 20}, {30, 40}, {50, 65}}},
+           SingleIntervalCase{"StrictlyAfterLast",
+                              {65, 70},
+                              {{10, 20}, {30, 40}, {50, 60}, {65, 70}}}),
+    [](const TestParamInfo<SingleIntervalCase>& info) {
+      return info.param.name;
+    });
+
+using IntervalSetUnionChainTest = TestWithParam<int>;
+
+TEST_P(IntervalSetUnionChainTest, AdjacentForward) {
+  const int n = GetParam();
+  IntervalSet<int> dst =
+      MakeStridedSet(n, /*start=*/0, /*stride=*/4, /*width=*/2);
+  dst.Union(MakeStridedSet(n, /*start=*/2, /*stride=*/4, /*width=*/2));
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(0, n * 4)));
+}
+
+TEST_P(IntervalSetUnionChainTest, AdjacentReverse) {
+  const int n = GetParam();
+  IntervalSet<int> dst =
+      MakeStridedSet(n, /*start=*/2, /*stride=*/4, /*width=*/2);
+  dst.Union(MakeStridedSet(n, /*start=*/0, /*stride=*/4, /*width=*/2));
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(0, n * 4)));
+}
+
+TEST_P(IntervalSetUnionChainTest, OverlappingForward) {
+  const int n = GetParam();
+  IntervalSet<int> dst =
+      MakeStridedSet(n, /*start=*/0, /*stride=*/6, /*width=*/4);
+  dst.Union(MakeStridedSet(n, /*start=*/3, /*stride=*/6, /*width=*/4));
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(0, (n - 1) * 6 + 7)));
+}
+
+TEST_P(IntervalSetUnionChainTest, OverlappingReverse) {
+  const int n = GetParam();
+  IntervalSet<int> dst =
+      MakeStridedSet(n, /*start=*/3, /*stride=*/6, /*width=*/4);
+  dst.Union(MakeStridedSet(n, /*start=*/0, /*stride=*/6, /*width=*/4));
+  EXPECT_THAT(dst, ElementsAre(Interval<int>(0, (n - 1) * 6 + 7)));
+}
+
+INSTANTIATE_TEST_SUITE_P(Lengths, IntervalSetUnionChainTest,
+                         Values(1, 2, 5, 50));
+
+struct SizeRatioCase {
+  int dst_size;
+  int src_size;
+};
+
+using IntervalSetUnionSizeRatioTest = TestWithParam<SizeRatioCase>;
+
+TEST_P(IntervalSetUnionSizeRatioTest, MatchesRepeatedAdd) {
+  const auto [dst_size, src_size] = GetParam();
+  const IntervalSet<int> dst =
+      MakeStridedSet(dst_size, /*start=*/0, /*stride=*/10, /*width=*/4);
+  const IntervalSet<int> src =
+      MakeStridedSet(src_size, /*start=*/3, /*stride=*/20, /*width=*/8);
+  IntervalSet<int> actual = dst;
+  actual.Union(src);
+  EXPECT_TRUE(HasValidInvariants(actual));
+  EXPECT_EQ(actual, ReferenceUnion(dst, src));
+}
+
+INSTANTIATE_TEST_SUITE_P(Ratios, IntervalSetUnionSizeRatioTest,
+                         Values(SizeRatioCase{15, 1}, SizeRatioCase{16, 1},
+                                SizeRatioCase{17, 1}, SizeRatioCase{32, 2},
+                                SizeRatioCase{32, 3}, SizeRatioCase{64, 4},
+                                SizeRatioCase{64, 5}),
+                         [](const TestParamInfo<SizeRatioCase>& info) {
+                           return absl::StrCat("Dst", info.param.dst_size,
+                                               "Src", info.param.src_size);
+                         });
+
+fuzztest::Domain<std::vector<std::pair<int, int>>> IntIntervalsDomain() {
+  return fuzztest::OneOf(
+      // Dense range to trigger frequent overlaps and adjacencies.
+      fuzztest::VectorOf(fuzztest::PairOf(fuzztest::InRange(-30, 30),
+                                          fuzztest::InRange(-30, 30)))
+          .WithMaxSize(100),
+      // Short intervals over a wider range to produce many disjoint entries
+      // across varied destination-to-source size ratios.
+      fuzztest::VectorOf(fuzztest::Map(
+                             [](int start, int length) {
+                               return std::make_pair(start, start + length);
+                             },
+                             fuzztest::InRange(-2000, 2000),
+                             fuzztest::InRange(1, 15)))
+          .WithMaxSize(200),
+      // Full int range, including extreme values.
+      fuzztest::VectorOf(fuzztest::PairOf(fuzztest::Arbitrary<int>(),
+                                          fuzztest::Arbitrary<int>()))
+          .WithMaxSize(200));
+}
+
+void UnionMatchesRepeatedAddForInts(
+    const std::vector<std::pair<int, int>>& a_pairs,
+    const std::vector<std::pair<int, int>>& b_pairs) {
+  const IntervalSet<int> a = MakeIntervalSet(a_pairs);
+  const IntervalSet<int> b = MakeIntervalSet(b_pairs);
+  IntervalSet<int> actual = a;
+  actual.Union(b);
+  EXPECT_TRUE(HasValidInvariants(actual));
+  EXPECT_EQ(actual, ReferenceUnion(a, b));
+}
+FUZZ_TEST(IntervalSetUnionFuzzTest, UnionMatchesRepeatedAddForInts)
+    .WithDomains(IntIntervalsDomain(), IntIntervalsDomain());
+
+fuzztest::Domain<std::vector<std::pair<std::string, std::string>>>
+StringIntervalsDomain() {
+  // Short and heap-allocated strings with shared prefixes and embedded NULs.
+  auto shared_prefix = fuzztest::Map(
+      [](const std::string& prefix, const std::string& suffix) {
+        return absl::StrCat(prefix, suffix);
+      },
+      fuzztest::ElementOf<std::string>(
+          {"", "pfx_", "long_shared_prefix_0123456789_"}),
+      fuzztest::StringOf(fuzztest::ElementOf({'\0', '0', '1', 'a', 'b'}))
+          .WithMaxSize(5));
+  return fuzztest::OneOf(
+      fuzztest::VectorOf(fuzztest::PairOf(shared_prefix, shared_prefix))
+          .WithMaxSize(80),
+      fuzztest::VectorOf(fuzztest::PairOf(fuzztest::String().WithMaxSize(64),
+                                          fuzztest::String().WithMaxSize(64)))
+          .WithMaxSize(80));
+}
+
+void UnionMatchesRepeatedAddForStrings(
+    const std::vector<std::pair<std::string, std::string>>& a_pairs,
+    const std::vector<std::pair<std::string, std::string>>& b_pairs) {
+  const IntervalSet<std::string> a = MakeIntervalSet(a_pairs);
+  const IntervalSet<std::string> b = MakeIntervalSet(b_pairs);
+  IntervalSet<std::string> actual = a;
+  actual.Union(b);
+  EXPECT_TRUE(HasValidInvariants(actual));
+  EXPECT_EQ(actual, ReferenceUnion(a, b));
+}
+FUZZ_TEST(IntervalSetUnionFuzzTest, UnionMatchesRepeatedAddForStrings)
+    .WithDomains(StringIntervalsDomain(), StringIntervalsDomain());
 
 TEST_F(IntervalSetTest, FreeIntervalSetUnion) {
   using gtl::IntervalSetUnion;
