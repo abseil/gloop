@@ -40,6 +40,7 @@ cc_test(
     srcs = ["aggregate_test.cc"],
     deps = [
         ":aggregate",
+        ":num_bases",
         "//gloop:gloop_test_main",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",

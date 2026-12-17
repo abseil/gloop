@@ -24,6 +24,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "gloop/util/gtl/internal/num_bases.h"
 #include "gtest/gtest.h"
 
 namespace gtl::internal_aggregate {
