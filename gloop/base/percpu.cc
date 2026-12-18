@@ -39,6 +39,7 @@
 #include <syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 
@@ -69,6 +70,10 @@ enum PerCpuStatus {
   // MEMBARRIER_CMD_PRIVATE_EXPEDITED_RSEQ.
   //
   kFastModeWithFence,
+
+  // glibc (>= 2.35) owns the thread's rseq registration, so per-CPU operations
+  // run on its area. IsFast() stays false; only the *Slow() paths change.
+  kLibcRseqModeWithFence,
 };
 
 // Used to track the initialization of per-cpu operations.
@@ -168,6 +173,14 @@ ABSL_CONST_INIT __attribute__((used)) std::atomic<size_t>
 
 }  // extern "C"
 
+// Where glibc >= 2.35 publishes each thread's rseq area. Weak: null on older
+// glibc or non-glibc libcs.
+extern "C" ABSL_ATTRIBUTE_WEAK const ptrdiff_t __rseq_offset;
+extern "C" ABSL_ATTRIBUTE_WEAK const unsigned int __rseq_size;
+
+// Offset of glibc's rseq area from the thread pointer, if we use that area.
+static ptrdiff_t libc_rseq_offset = 0;
+
 // Flags to pass to sys_rseq when registering a thread.
 static uint32_t rseq_register_flags = 0;
 
@@ -197,6 +210,29 @@ static int RegisterRseq(const uint32_t flags) {
   return 0;
 }
 
+// Returns the calling thread's rseq area at `offset` from its thread pointer.
+static volatile kernel_rseq* RseqAbiAtThreadPointerOffset(
+    const ptrdiff_t offset) {
+  return reinterpret_cast<volatile kernel_rseq*>(
+      static_cast<char*>(__builtin_thread_pointer()) + offset);
+}
+
+// Returns -1 if glibc (>= 2.35) publishes no rseq area, else the errno of
+// registering it again: EBUSY iff it is this thread's area, with our signature.
+static int ProbeLibcRseq() {
+  if (&__rseq_offset == nullptr || &__rseq_size == nullptr ||
+      __rseq_size == 0) {
+    return -1;
+  }
+  // glibc registers max(__rseq_size, 32) bytes.
+  const unsigned int rseq_len =
+      std::max<unsigned int>(__rseq_size, sizeof(kernel_rseq));
+  return syscall(__NR_rseq, RseqAbiAtThreadPointerOffset(__rseq_offset),
+                 rseq_len, 0, PERCPU_RSEQ_SIGNATURE) == 0
+             ? 0
+             : errno;
+}
+
 // Perform process-wide initialization.
 //
 // This function sets per_cpu_state and other globals. It must be called no more
@@ -204,9 +240,15 @@ static int RegisterRseq(const uint32_t flags) {
 static void InitRseqForProcess() {
   ABSL_RAW_DCHECK(per_cpu_state == kSlowMode,
                   "InitRseqForProcess called twice.");
+  // INFO raw logs write to stderr before InitGoogle(), so keep them opt-in.
+  const bool log_mode =
+      absl::NullSafeStringView(getenv("PERCPU_LOG_RSEQ_MODE")) == "1";
 
   // Bail out if we're not supposed to initialize at all.
-  if (percpu_internal::disable_rseq() || HasDuplicateGlobalSymbols()) return;
+  if (percpu_internal::disable_rseq() || HasDuplicateGlobalSymbols()) {
+    if (log_mode) ABSL_RAW_LOG(INFO, "percpu: slow mode, rseq is disabled");
+    return;
+  }
 
   // Use the open source fence implementation based on membarrier(2) then
   // register our intent to use it with the kernel, finding out whether the
@@ -222,6 +264,13 @@ static void InitRseqForProcess() {
               0, 0) == 0) {
     per_cpu_state = kFastModeWithFence;
   } else {
+    if (log_mode) {
+      ABSL_RAW_LOG(
+          INFO,
+          "percpu: slow mode, the membarrier rseq fence is unavailable "
+          "(errno %d)",
+          errno);
+    }
     per_cpu_state = kSlowMode;
     return;
   }
@@ -296,7 +345,40 @@ static void InitRseqForProcess() {
   // If we already set per_cpu_state above due to detecting fence support, we're
   // done.
   if (rseq_errno == 0) {
+    if (log_mode) {
+      ABSL_RAW_LOG(INFO, "percpu: rseq on its own area (vCPU mode %d)",
+                   static_cast<int>(using_rseq_vcpu_mode));
+    }
     return;
+  }
+
+  // glibc >= 2.35 registers its own area for every thread, so ours fails with
+  // EINVAL. Then run on glibc's area rather than in slow mode (b/562460838).
+  if (rseq_errno == EINVAL) {
+    const int probe_errno = ProbeLibcRseq();
+    if (probe_errno == EBUSY) {
+      libc_rseq_offset = __rseq_offset;
+      per_cpu_state = kLibcRseqModeWithFence;
+      if (log_mode) {
+        ABSL_RAW_LOG(
+            INFO,
+            "percpu: reusing rseq area registered by glibc (offset %td, "
+            "size %u)",
+            libc_rseq_offset, __rseq_size);
+      }
+      return;
+    }
+    if (probe_errno != -1) {
+      ABSL_RAW_LOG(WARNING,
+                   "percpu: can't reuse glibc's registered rseq area "
+                   "(errno %d), using slow per-CPU operations. Setting "
+                   "GLIBC_TUNABLES=glibc.pthread.rseq=0 avoids this.",
+                   probe_errno);
+    } else if (log_mode) {
+      ABSL_RAW_LOG(
+          INFO,
+          "percpu: slow mode, another rseq area is registered for this thread");
+    }
   }
 
   if (rseq_errno != EINVAL) {
@@ -362,10 +444,10 @@ ABSL_ATTRIBUTE_NOINLINE bool InitThreadCpuId() {
     });
   }
 
-  // Now ensure this particular thread is registered if we didn't decide to use
-  // slow mode. (It may have been taken care of by the process-wide logic above
+  // Now ensure this particular thread is registered if we decided to register
+  // __rseq_abi. (It may have been taken care of by the process-wide logic above
   // if we were the first to call.)
-  if (per_cpu_state != kSlowMode && !ThreadRegistered()) {
+  if (per_cpu_state == kFastModeWithFence && !ThreadRegistered()) {
     // Mask signals and double check thread registration afterwards.  If we
     // encounter a signal between ThreadRegistered() above and RegisterRseq()
     // and that signal initializes per-CPU, RegisterRseq here will fail with
@@ -386,10 +468,10 @@ ABSL_ATTRIBUTE_NOINLINE bool InitThreadCpuId() {
     }
   }
 
-  // If we've decided to use slow mode, set the thread-local CPU ID to
-  // kCpuIdUnsupported so that IsFast doesn't call this function again for this
-  // thread.
-  if (per_cpu_state == kSlowMode) {
+  // If we've decided not to register __rseq_abi (slow mode, or reusing glibc's
+  // registered rseq area), set the thread-local CPU ID to kCpuIdUnsupported so
+  // that IsFast doesn't call this function again for this thread.
+  if (per_cpu_state != kFastModeWithFence) {
     __rseq_abi.cpu_id = kCpuIdUnsupported;
   }
 
@@ -414,11 +496,10 @@ void FenceCpuUnsafe(int cpu) {
   percpu_internal::UpstreamRseqFenceCpu(cpu);
 }
 
-bool UsingUpstreamRseqFenceCpu() { return per_cpu_state == kFastModeWithFence; }
+bool UsingUpstreamRseqFenceCpu() { return per_cpu_state != kSlowMode; }
 
 void UpstreamRseqFenceCpu(int cpu) {
-  ABSL_RAW_CHECK(per_cpu_state == kFastModeWithFence,
-                 "upstream fence unavailable.");
+  ABSL_RAW_CHECK(per_cpu_state != kSlowMode, "upstream fence unavailable.");
   ABSL_RAW_CHECK(cpu >= -1, "invalid cpu");
   constexpr int kMEMBARRIER_CMD_PRIVATE_EXPEDITED_RSEQ = (1 << 7);
   constexpr int kMEMBARRIER_CMD_FLAG_CPU = (1 << 0);
@@ -430,6 +511,25 @@ void UpstreamRseqFenceCpu(int cpu) {
                          !(res == -1 && errno == ENXIO) /* missing CPU */)) {
     ABSL_RAW_LOG(FATAL, "Upstream fence failed: %ld (errno=%d)", res, errno);
   }
+}
+
+bool UsingLibcRseq() { return per_cpu_state == kLibcRseqModeWithFence; }
+
+volatile kernel_rseq* LibcRseqAbi() {
+  if (per_cpu_state != kLibcRseqModeWithFence) return nullptr;
+  volatile kernel_rseq* const rseq_abi =
+      RseqAbiAtThreadPointerOffset(libc_rseq_offset);
+  // Sequences on an unregistered area are never restarted, and taking locks on
+  // this thread alone would race with the other threads' sequences.
+  const int cpu = static_cast<int>(rseq_abi->cpu_id);
+  if (ABSL_PREDICT_FALSE(cpu < kCpuIdInitialized)) {
+    ABSL_RAW_LOG(FATAL,
+                 "glibc did not register an rseq area for this thread "
+                 "(cpu_id = %d). Setting GLIBC_TUNABLES=glibc.pthread.rseq=0 "
+                 "avoids reusing glibc's rseq area.",
+                 cpu);
+  }
+  return rseq_abi;
 }
 
 }  // namespace percpu_internal
