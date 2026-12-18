@@ -33,7 +33,6 @@
 #include <string>
 
 #include "absl/base/attributes.h"
-#include "absl/base/port.h"  // IWYU pragma: keep
 #include "absl/debugging/internal/examine_stack.h"
 #include "absl/flags/declare.h"
 #include "absl/functional/function_ref.h"
