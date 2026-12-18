@@ -160,25 +160,7 @@ class SymbolMap : public internal::SymbolMapSink {
   friend class SymbolMapIterator;
   friend struct SymbolMapTestPeer;
 
-  SymbolMap(bool copy_symbol_names, int symbol_map_compression_level);
-
-  static void OnceInit();
-  static std::unique_ptr<SymbolMap> CreateInternal(bool copy_symbol_names,
-                                                   int compression_level);
-
-  static void PopulateSymbols(SymbolMap& symbols);
-
-  // Reserves capacity for at least `count` more symbols, plus some headroom
-  // so that symbols from subsequent small DSOs and the vDSO usually fit
-  // without reallocating. When it does have to reallocate, grows capacity by
-  // at least 1.5x, so that repeated calls stay amortized O(1).
-  void ReserveAdditionalSymbols(size_t count) override;
-
-  // Ensures that Finalize has been called for this instance.
-  void EnsureFinalized() const;
-
-  // Must be called through the once_ mechanism.
-  void Finalize();
+  using NameHashSet = absl::flat_hash_set<absl::string_view>;
 
   // Contains information about a given symbol, the value_type in
   // SymbolMap::Map.
@@ -244,36 +226,6 @@ class SymbolMap : public internal::SymbolMapSink {
     uint64_t bias_ = 0;
   };
 
-  // Arena for symbol names. Only used if copy_symbol_names is true.
-  std::unique_ptr<UnsafeArena> name_arena_;
-
-  // Used to filter out duplicate strings. Cleared after we are done
-  // building the map. Only used if copy_symbol_names is true.
-  using NameHashSet = absl::flat_hash_set<absl::string_view>;
-  NameHashSet names_;
-
-  // Vector of symbols (used when symbol_map_compression_level_==0).
-  // Sorted by symbol start address when finalized.
-  std::vector<Symbol> symbols_;
-
-  mutable absl::once_flag once_;
-
-  // Whether we believe the binary to be stripped.
-  bool stripped_ = false;
-
-  // Modified only within Finalize().
-  bool finalized_ = false;
-
-  // If true: we copy symbol names in AddSymbol into private memory.
-  // If false: we keep a read-only mmap into STRTABs (this reduces overall
-  // memory requirement IFF there are multiple copies of the same binary
-  // running on a single host). See b/34521730 for motivation.
-  const bool copy_symbol_names_ = true;
-  // If 0 then the symbols should be stored uncompressed (within symbols_),
-  // otherwise the *_shrunk_array_ are used to store the symbols in compressed
-  // form.
-  int symbol_map_compression_level_;
-
   // Compressed layout (levels 1-3): names stay global-bias encoded in
   // name_shrunk_array_. Addresses are stored per block of kAddrBlockSize
   // symbols as offsets from the block's first address (addr_block_bases_);
@@ -283,6 +235,26 @@ class SymbolMap : public internal::SymbolMapSink {
   // (0, kMaxPredictedSizeSpan], and as plain sizes otherwise.
   static constexpr size_t kAddrBlockSize = 32;
   static constexpr uint64_t kMaxPredictedSizeSpan = 65536;
+
+  SymbolMap(bool copy_symbol_names, int symbol_map_compression_level);
+
+  static void OnceInit();
+  static std::unique_ptr<SymbolMap> CreateInternal(bool copy_symbol_names,
+                                                   int compression_level);
+
+  static void PopulateSymbols(SymbolMap& symbols);
+
+  // Reserves capacity for at least `count` more symbols, plus some headroom
+  // so that symbols from subsequent small DSOs and the vDSO usually fit
+  // without reallocating. When it does have to reallocate, grows capacity by
+  // at least 1.5x, so that repeated calls stay amortized O(1).
+  void ReserveAdditionalSymbols(size_t count) override;
+
+  // Ensures that Finalize has been called for this instance.
+  void EnsureFinalized() const;
+
+  // Must be called through the once_ mechanism.
+  void Finalize();
 
   static constexpr uint64_t ZigZagEncode64(int64_t n) {
     return (static_cast<uint64_t>(n) << 1) ^ static_cast<uint64_t>(n >> 63);
@@ -335,6 +307,35 @@ class SymbolMap : public internal::SymbolMapSink {
   size_t PartitionPointAddr(Pred pred) const;
   size_t UpperBoundAddr(uint64_t pos) const;
   size_t LowerBoundAddr(uint64_t pos) const;
+
+  // Arena for symbol names. Only used if copy_symbol_names is true.
+  std::unique_ptr<UnsafeArena> name_arena_;
+
+  // Used to filter out duplicate strings. Cleared after we are done
+  // building the map. Only used if copy_symbol_names is true.
+  NameHashSet names_;
+
+  // Vector of symbols (used when symbol_map_compression_level_==0).
+  // Sorted by symbol start address when finalized.
+  std::vector<Symbol> symbols_;
+
+  mutable absl::once_flag once_;
+
+  // Whether we believe the binary to be stripped.
+  bool stripped_ = false;
+
+  // Modified only within Finalize().
+  bool finalized_ = false;
+
+  // If true: we copy symbol names in AddSymbol into private memory.
+  // If false: we keep a read-only mmap into STRTABs (this reduces overall
+  // memory requirement IFF there are multiple copies of the same binary
+  // running on a single host). See b/34521730 for motivation.
+  const bool copy_symbol_names_ = true;
+  // If 0 then the symbols should be stored uncompressed (within symbols_),
+  // otherwise the *_shrunk_array_ are used to store the symbols in compressed
+  // form.
+  int symbol_map_compression_level_;
 
   CompressedUintArray name_shrunk_array_;
   CompressedUintArray addr_shrunk_array_;
