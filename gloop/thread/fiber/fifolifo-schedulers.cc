@@ -28,7 +28,6 @@
 #include "gloop/base/scheduling/scheduler.h"
 #include "gloop/base/scheduling/scheduling_mode.h"
 #include "gloop/base/spinlock.h"
-#include "gloop/thread/fiber/scheduler-types.h"
 
 using base::scheduling::Schedulable;
 using base::scheduling::Slot;

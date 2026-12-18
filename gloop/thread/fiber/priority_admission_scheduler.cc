@@ -23,11 +23,10 @@
 #include <atomic>
 #include <cstdint>
 
+#include "absl/base/internal/raw_logging.h"
 #include "absl/base/nullability.h"
 #include "absl/log/check.h"
-#include "absl/log/log.h"
 #include "absl/log/vlog_is_on.h"
-#include "gloop/base/raw_logging.h"
 #include "gloop/base/scheduling/domain.h"
 #include "gloop/base/scheduling/scheduler.h"
 #include "gloop/base/spinlock.h"

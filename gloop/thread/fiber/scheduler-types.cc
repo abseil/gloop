@@ -23,6 +23,7 @@
 #ifdef __linux__
 #include <linux/futex.h>
 #include <syscall.h>
+#include <unistd.h>
 #endif
 
 #include <algorithm>

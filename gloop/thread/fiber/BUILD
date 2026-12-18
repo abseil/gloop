@@ -395,7 +395,6 @@ cc_library(
     hdrs = ["fifolifo-schedulers.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":scheduler_types",
         "//gloop:enforce_gloop_support",
         "//gloop/base:spinlock",
         "//gloop/base/scheduling",
@@ -515,10 +514,7 @@ cc_library(
     ],
     deps = [
         "//gloop:enforce_gloop_support",
-        "//gloop:gloop_test_main",
         "@abseil-cpp//absl/log",
-        "@google_benchmark//:benchmark",
-        "@googletest//:gtest",
     ],
 )
 
@@ -575,16 +571,13 @@ cc_library(
     hdrs = ["priority_admission_scheduler.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":scheduler_types",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:raw_logging",
         "//gloop/base:spinlock",
         "//gloop/base/scheduling",
-        "//gloop/base/scheduling:low-level-support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/base:raw_logging_internal",
         "@abseil-cpp//absl/container:fixed_array",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/log:vlog_is_on",
     ],

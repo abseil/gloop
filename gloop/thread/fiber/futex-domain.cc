@@ -20,8 +20,6 @@
 
 #include "gloop/thread/fiber/futex-domain.h"
 
-#include <sys/time.h>
-
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
