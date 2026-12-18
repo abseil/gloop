@@ -648,7 +648,6 @@ cc_library(
     hdrs = ["selectables.h"],
     visibility = ["//visibility:public"],
     deps = [
-        ":select",
         ":select-internal",
         "//gloop:enforce_gloop_support",
         "//gloop/base:cancellation_coloring",
