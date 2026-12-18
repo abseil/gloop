@@ -39,7 +39,6 @@
 #include "gloop/base/internal/effective_user_id.h"
 #include "gloop/base/reference_tracker.h"  // IWYU pragma: keep
 #include "gloop/base/time/time_unix_nanos.h"
-#include "gloop/base/tracecontext.h"
 #include "gloop/base/tracing_types.h"
 #include "gloop/base/xray/tracing_annotations.h"
 #include "gloop/perftools/tracing/tracing.h"
@@ -117,25 +116,6 @@ Tracer* GetNoopTracer() {
 
 std::unique_ptr<Tracer> GetNoopTracerForTesting() {
   return std::make_unique<NoopTracer>(/*start_tracer=*/true);
-}
-
-Tracer::Tracer(const TraceContext& tc) {
-  span_id_ = tc.rpc_id();
-  parent_span_id_ = tc.parent_rpc_id();
-  trace_id_ = tc.global_id();
-  trace_mask_ = tc.mask();
-  if (is_traced_or_speculatively_traced()) {
-    // Since initiator ID is stored in Tracer and not in TraceContext, it will
-    // not be available in the scenarios when an already sampled TraceContext
-    // comes without a Tracer attached. The code using this path is expected to
-    // immediately update this Tracer's initiator ID. A special "initiator not
-    // set by parent" value is propagated otherwise, so that such code could be
-    // identified and fixed.
-    uint64_t initiator_id = tc.CanRecordAnnotations()
-                                ? tc.tracer()->initiator_id()
-                                : kInitiatorNotSetByParent;
-    initiator_id_.store(initiator_id, std::memory_order_relaxed);
-  }
 }
 
 Tracer::~Tracer() {

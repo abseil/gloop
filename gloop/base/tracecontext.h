@@ -118,6 +118,7 @@
 #include "gloop/base/port.h"
 #include "gloop/base/sysinfo.h"
 #include "gloop/base/trace_mask.h"
+#include "gloop/base/tracer_identity.h"
 #include "gloop/perftools/tracing/string_label.h"
 #include "gloop/perftools/tracing/trace_source_location.h"
 
@@ -190,6 +191,15 @@ class TraceContext {
   uint64_t global_id() const { return 0; }
   uint32_t mask() const { return 0; }
   uint64_t initiator_id() const { return 0; }
+  base::TracerIdentity GetTracerIdentity() const {
+    return {
+        .trace_mask = 0,
+        .span_id = rpc_id(),
+        .parent_span_id = 0,
+        .trace_id = 0,
+        .initiator_id = base::TracerIdentity::kNotSampled,
+    };
+  }
   double inverse_sampling_probability() const { return 0; }
   void set_census_handle(const CensusHandle& h) {}
   void set_census_handle(CensusHandle&& h) {}
@@ -587,6 +597,34 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
   // along with the trace whenever it is present.
   std::optional<double> inverse_sampling_probability() const;
 
+  // Returns the identity and trace mask of this context. With a tracer
+  // attached, takes the trace mask and initiator ID from that tracer while
+  // preserving this context's own IDs. Without one, returns this context's own
+  // fields, with initiator ID `kInitiatorNotSetByParent` if the mask is traced
+  // or speculatively traced and `kNotSampled` otherwise.
+  base::TracerIdentity GetTracerIdentity() const {
+    if (const base::Tracer* tracer = get_raw_tracer(); tracer != nullptr) {
+      base::TracerIdentity identity = TracerIdentityFromTracer(*tracer);
+      // TODO: Return `identity` directly once attached tracers are
+      // guaranteed to match `TraceContext`'s IDs.
+      identity.span_id = rpc_id_;
+      identity.parent_span_id = parent_rpc_id_;
+      identity.trace_id = global_id_;
+      return identity;
+    }
+    const auto mask = static_cast<uint32_t>(mask_);
+    return {
+        .trace_mask = mask,
+        .span_id = rpc_id_,
+        .parent_span_id = parent_rpc_id_,
+        .trace_id = global_id_,
+        .initiator_id =
+            base::TraceMask(mask).is_traced_or_speculatively_traced()
+                ? base::TracerIdentity::kInitiatorNotSetByParent
+                : base::TracerIdentity::kNotSampled,
+    };
+  }
+
   // Returns true if tracing is on, i.e. the annotations are recorded and sent
   // to Dapper.
   //
@@ -873,6 +911,13 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI TraceContext {
 
   // The mask of our associated tracer. Caller must ensure tracer is not null.
   uint32_t TracerMask() const;
+
+  // Returns `tracer.GetTracerIdentity()`. Defined out of line because
+  // `base::Tracer` is incomplete in this header.
+  // TODO: Remove this helper once the circular dependency between
+  // `TraceContext` and `base::Tracer` is removed.
+  static base::TracerIdentity TracerIdentityFromTracer(
+      const base::Tracer& tracer);
 
   // Replaces the current tracer with a new one. This is functionally
   // equivalent to AdoptTracer() but more suitable for internal use

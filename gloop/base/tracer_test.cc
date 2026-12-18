@@ -50,6 +50,7 @@
 #include "gloop/base/context_access.h"
 #include "gloop/base/mock_tracer.h"
 #include "gloop/base/tracecontext.h"
+#include "gloop/base/tracer_identity.h"
 #include "gloop/base/tracing_types.h"
 #include "gloop/base/walltime.h"
 #include "gloop/perftools/tracing/test_only_access.h"
@@ -80,6 +81,7 @@ using ::perftools::tracing::channels::ChannelID;
 using ::testing::_;
 using ::testing::AllOf;
 using ::testing::Eq;
+using ::testing::Field;
 using ::testing::Ge;
 using ::testing::Gt;
 using ::testing::IsNull;
@@ -129,8 +131,9 @@ class TestTracer : public Tracer {
   // Sets *deleted to true when destructor runs.
   // Initializes base Tracer class using the given TraceContext |tc|
   // and sets the trace probability to 1.
-  TestTracer(bool* finished, bool* deleted, const TraceContext& tc)
-      : Tracer(tc) {
+  TestTracer(bool* finished, bool* deleted,
+             const base::TracerIdentity& tracer_identity)
+      : Tracer(tracer_identity) {
     set_inverse_sampling_probability(1);
     CHECK(finished);
     CHECK(deleted);
@@ -352,6 +355,46 @@ TEST(Tracer, SetStartTimeNow) {
   EXPECT_TRUE(tracer.has_start_time());
   EXPECT_GE(tracer.get_start_time(), before);
   EXPECT_LE(tracer.get_start_time(), after);
+}
+
+TEST(Tracer, GetTracerIdentityCopiesIdsAndMask) {
+  constexpr uint32_t kMask = TraceContext::kTraceMaskRPCTracingOn |
+                             TraceContext::kTraceMaskLayerLocalSamplingOn;
+  TestTracer tracer;
+  tracer.set_tracer_attributes(/*span_id=*/11, /*parent_span_id=*/22,
+                               /*trace_id=*/33, kMask);
+  EXPECT_THAT(
+      tracer.GetTracerIdentity(),
+      AllOf(Field("trace_mask", &base::TracerIdentity::trace_mask, Eq(kMask)),
+            Field("span_id", &base::TracerIdentity::span_id, Eq(11)),
+            Field("parent_span_id", &base::TracerIdentity::parent_span_id,
+                  Eq(22)),
+            Field("trace_id", &base::TracerIdentity::trace_id, Eq(33))));
+}
+
+TEST(Tracer, GetTracerIdentityNotTracedReturnsNotSampled) {
+  TestTracer tracer;
+  tracer.UpdateMask(TraceContext::kTraceMaskSkeletalTracingOn |
+                        TraceContext::kTraceMaskTransientTracingOn,
+                    /*remove=*/0);
+  tracer.TestSetInheritedInitiatorId(12345);
+  EXPECT_THAT(tracer.GetTracerIdentity().initiator_id,
+              Eq(TestTracer::kNotSampled));
+}
+
+TEST(Tracer, GetTracerIdentityTracedReturnsInitiatorId) {
+  TestTracer tracer;
+  tracer.UpdateMask(TraceContext::kTraceMaskRPCTracingOn, /*remove=*/0);
+  tracer.TestSetInheritedInitiatorId(12345);
+  EXPECT_THAT(tracer.GetTracerIdentity().initiator_id, Eq(12345));
+}
+
+TEST(Tracer, GetTracerIdentitySpeculativelyTracedReturnsInitiatorId) {
+  TestTracer tracer;
+  tracer.UpdateMask(TraceContext::kTraceMaskSpeculativeCollectingOn,
+                    /*remove=*/0);
+  tracer.TestSetInheritedInitiatorId(12345);
+  EXPECT_THAT(tracer.GetTracerIdentity().initiator_id, Eq(12345));
 }
 
 TEST(Tracer, ManualStartSetUnrefTime) {
