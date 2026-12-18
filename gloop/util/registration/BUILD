@@ -82,11 +82,9 @@ cc_library(
         "//gloop/util/gtl:lockfree_hashmap",
         "//gloop/util/hash:transparent_hash",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/synchronization",
-    ],
-    implementation_deps = [
-        "@abseil-cpp//absl/log:check",
     ],
 )
 
@@ -94,9 +92,9 @@ cc_library(
     name = "registerer_tracker",
     srcs = ["registerer_tracker.cc"],
     hdrs = ["registerer_tracker.h"],
-    deps = ["//gloop:enforce_gloop_support"],
-    implementation_deps = [
+    deps = [
         ":registration",
+        "//gloop:enforce_gloop_support",
         "//gloop/base:googleinit",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/strings",

@@ -29,15 +29,13 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "//gloop/util/gtl:typeid",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/functional:bind_front",
-        "@abseil-cpp//absl/strings",
-    ],
-    implementation_deps = [
         "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/log:vlog_is_on",
+        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/synchronization",
     ],
 )

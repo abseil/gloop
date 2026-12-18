@@ -32,8 +32,8 @@ cc_library(
         ":random_base",
         "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/log:check",
     ],
-    implementation_deps = ["@abseil-cpp//absl/log:check"],
 )
 
 cc_test(
@@ -92,8 +92,8 @@ cc_library(
     name = "global_id",
     srcs = ["global_id.cc"],
     hdrs = ["global_id.h"],
-    deps = ["//gloop:enforce_gloop_support"],
-    implementation_deps = [
+    deps = [
+        "//gloop:enforce_gloop_support",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/log",
@@ -146,12 +146,10 @@ cc_library(
     deps = [
         ":random_base",
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/strings:string_view",
-    ],
-    implementation_deps = [
         "//gloop/util/endian",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:string_view",
     ],
 )
 
@@ -178,13 +176,11 @@ cc_library(
     visibility = ["//gloop:__subpackages__"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-    ],
-    implementation_deps = [
         "//gloop/base:atomic_sequence_num",
         "//gloop/base:port",
         "//gloop/util/gtl:c_memset",
         "@abseil-cpp//absl/base",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/types:span",
@@ -218,8 +214,6 @@ cc_library(
         "//gloop/util/functional:from_callback",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/flags:flag",
-    ],
-    implementation_deps = [
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/random:distributions",

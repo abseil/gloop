@@ -56,11 +56,9 @@ cc_library(
     ],
     deps = [
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/strings",
-    ],
-    implementation_deps = [
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings",
     ],
 )
 
@@ -71,8 +69,8 @@ cc_library(
     visibility = [
         "//gloop/util/memory:__subpackages__",
     ],
-    deps = ["//gloop:enforce_gloop_support"],
-    implementation_deps = [
+    deps = [
+        "//gloop:enforce_gloop_support",
         "//gloop/util/random:acmrandom",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
