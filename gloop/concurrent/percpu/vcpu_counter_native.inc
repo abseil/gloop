@@ -59,28 +59,42 @@ class VcpuCounter {
   void Add(int64_t increment) {
     if (ABSL_PREDICT_TRUE(base::subtle::percpu::IsFast())) {
       int64_t scratch;
+#if defined(__aarch64__)
       int64_t value;
+#endif
       // clang-format off
       asm volatile(
           PERCPU_RSEQ_PROLOGUE(VcpuCounter_Add, scratch)
           "4:\n"
           PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID(scratch)
 #if defined(__aarch64__)
+          // Scale CPU ID to a byte offset in this counter's per-CPU array.
           "lsl %[scratch], %[scratch], %c[shift]\n"
+          // Load, add `increment`, and commit via the final `str`.
           "ldr %[value], [%[handle], %[scratch]]\n"
           "add %[value], %[value], %[delta]\n"
           "str %[value], [%[handle], %[scratch]]\n"
 #else
+          // Scale CPU ID to a byte offset in this counter's per-CPU array.
           "shl %[shift], %[scratch]\n"
-          "mov (%[handle], %[scratch]), %[value]\n"
-          "add %[delta], %[value]\n"
-          "mov %[value], (%[handle], %[scratch])\n"
+          // Commit `+= increment` with a single memory `addq` (atomic with
+          // respect to preemption/RSEQ abort).
+          "addq %[delta], (%[handle], %[scratch])\n"
 #endif
           "5:\n"
-          : [scratch] "=&r"(scratch), [value] "=&r"(value)
+          : [scratch] "=&r"(scratch)
+#if defined(__aarch64__)
+            , [value] "=&r"(value)
+#endif
           : PERCPU_RSEQ_INPUTS,
             [handle] "r"(c_.rep),
-            [delta] "r"(increment),
+#if defined(__aarch64__)
+            // `I` folds 12-bit (or <<12-shifted) unsigned constants.
+            [delta] "rI"(increment),
+#else
+            // `e` folds signed 32-bit constants into `addq`.
+            [delta] "er"(increment),
+#endif
             [shift] "n"(PERCPU_BYTES_PER_REGION_SHIFT)
           : PERCPU_RSEQ_CLOBBERS, "memory");
       // clang-format on
