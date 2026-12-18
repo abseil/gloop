@@ -21,6 +21,7 @@
 #ifndef THIRD_PARTY_GLOOP_THREAD_FIBER_CONTRIB_STATUS_BUNDLE_STATUS_BUNDLE_H_
 #define THIRD_PARTY_GLOOP_THREAD_FIBER_CONTRIB_STATUS_BUNDLE_STATUS_BUNDLE_H_
 
+#include <functional>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -152,7 +153,7 @@ void StatusBundle::Add(F&& op) {
 
   bundle_.Add([this, op = std::forward<F>(op)]() mutable {
     // Run the op. If it succeeds, we are done.
-    absl::Status status = std::move(op)();
+    absl::Status status = std::invoke(std::move(op));
     if (status.ok()) {
       return;
     }
