@@ -118,6 +118,25 @@ TEST(VcpuCounterTest, SimpleUse) {
   EXPECT_EQ(0, counter.value());
 }
 
+template <int64_t... kDeltas>
+void CheckAddConstants() {
+  VcpuCounter c;
+  uint64_t expected = 0;
+  (
+      [&] {
+        c.Add(kDeltas);
+        expected += static_cast<uint64_t>(kDeltas);
+        EXPECT_EQ(static_cast<uint64_t>(c.value()), expected);
+      }(),
+      ...);
+}
+
+TEST(VcpuCounterTest, AddBoundaryConstants) {
+  CheckAddConstants<0, -1, 4095, 4096, 4097, 0xfff000, 0x1000000, INT32_MIN,
+                    INT32_MAX, int64_t{INT32_MAX} + 1, int64_t{INT32_MIN} - 1,
+                    INT64_MIN, INT64_MAX>();
+}
+
 TEST(VcpuCounterTest, CountsAccurately) {
   VcpuCounter counter;
   {
