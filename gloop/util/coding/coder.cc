@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include "absl/log/check.h"
@@ -74,8 +75,13 @@ void Encoder::EnsureSlowPath(size_t N) {
 
   // Double buffer size, but make sure we always have at least N extra bytes
   const size_t current_len = length();
-  const auto [new_buffer, new_capacity] =
-      NewBuffer(std::max(current_len + N, 2 * current_len));
+  constexpr size_t kMaxSize = std::numeric_limits<size_t>::max();
+  CHECK_LE(N, kMaxSize - current_len);
+  const size_t min_size = current_len + N;
+  const size_t new_size = current_len > kMaxSize / 2
+                              ? min_size
+                              : std::max(min_size, 2 * current_len);
+  const auto [new_buffer, new_capacity] = NewBuffer(new_size);
 
   if (underlying_buffer_) {
     memcpy(new_buffer, underlying_buffer_, current_len);

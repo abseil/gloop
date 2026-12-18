@@ -422,6 +422,16 @@ TEST(CoderDeathTest, Hardening) {
   EXPECT_DEATH(d.skip(1), "");
   EXPECT_DEATH(d.skip(-1), "");
 }
+
+TEST(CoderDeathTest, EnsureOverflow) {
+  Encoder e;
+  e.Ensure(2);
+  e.put8('a');
+  e.put8('b');
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  EXPECT_DEATH(e.Ensure(kMax), "Check failed: N <=");
+  EXPECT_DEATH(e.Ensure(kMax - e.length() + 1), "Check failed: N <=");
+}
 #endif  // GTEST_HAS_DEATH_TEST
 
 static void BM_putvarint32(benchmark::State& state) {
