@@ -27,11 +27,7 @@ cc_library(
     visibility = [
         "//:__subpackages__",
     ],
-    deps = [
-        "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/meta:type_traits",
-    ],
+    deps = ["//gloop:enforce_gloop_support"],
 )
 
 cc_test(
@@ -52,7 +48,6 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//gloop:enforce_gloop_support",
-        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/strings",
     ],
 )

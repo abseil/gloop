@@ -34,9 +34,6 @@
 #include <type_traits>
 #include <utility>
 
-#include "absl/base/attributes.h"
-#include "absl/meta/type_traits.h"
-
 namespace atomic_danger {
 
 // Atomically compares `*ptr` to `expected`. Replaces `*ptr` with `desired` if
@@ -46,12 +43,11 @@ namespace atomic_danger {
 // read-modify-write operation if the comparison between `*ptr` and `desired`
 // succeeds. If the comparison fails, the load of the existing value is relaxed.
 template <typename T, class Ex, class Des,
-          typename = absl::enable_if_t<std::is_integral<T>::value &&
-                                       std::is_convertible<Ex, T>::value &&
-                                       std::is_convertible<Des, T>::value>>
-ABSL_MUST_USE_RESULT T CompareAndSwap(std::atomic<T>* ptr, Ex&& expected,
-                                      Des&& desired,
-                                      std::memory_order success_order) {
+          typename = std::enable_if_t<std::is_integral<T>::value &&
+                                      std::is_convertible<Ex, T>::value &&
+                                      std::is_convertible<Des, T>::value>>
+[[nodiscard]] T CompareAndSwap(std::atomic<T>* ptr, Ex&& expected,
+                               Des&& desired, std::memory_order success_order) {
   T expected_t = std::forward<Ex>(expected);
   ptr->compare_exchange_strong(expected_t, std::forward<Des>(desired),
                                success_order);
@@ -63,10 +59,9 @@ ABSL_MUST_USE_RESULT T CompareAndSwap(std::atomic<T>* ptr, Ex&& expected,
 // zero, ensuring that state written before the reference count became zero
 // will be visible to a thread that has just made the count zero.
 template <typename T, class U,
-          typename = absl::enable_if_t<std::is_integral<T>::value &&
-                                       std::is_convertible<U, T>::value>>
-ABSL_MUST_USE_RESULT bool IsZeroAfterDecrement(std::atomic<T>* ptr,
-                                               U&& decrement) {
+          typename = std::enable_if_t<std::is_integral<T>::value &&
+                                      std::is_convertible<U, T>::value>>
+[[nodiscard]] bool IsZeroAfterDecrement(std::atomic<T>* ptr, U&& decrement) {
   const T dec = std::forward<U>(decrement);
   return ptr->fetch_sub(dec, std::memory_order_seq_cst) - dec == 0;
 }
