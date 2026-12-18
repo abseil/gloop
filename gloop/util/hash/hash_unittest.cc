@@ -51,7 +51,7 @@
 
 #include "absl/base/attributes.h"
 #include "absl/base/casts.h"
-#include "absl/base/port.h"
+#include "absl/base/config.h"  // IWYU pragma: keep
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/node_hash_map.h"
 #include "absl/log/log.h"
@@ -61,6 +61,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "fuzztest/fuzztest.h"
+#include "gloop/base/port.h"  // IWYU pragma: keep
 #include "gloop/util/hash/builtin_type_hash.h"
 #include "gloop/util/hash/city.h"
 #include "gloop/util/hash/farmhash.h"
