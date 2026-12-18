@@ -158,7 +158,10 @@ cc_library(
     visibility = [
         "//gloop/thread/fiber:__subpackages__",
     ],
-    deps = ["//gloop:enforce_gloop_support"],
+    deps = [
+        ":port",
+        "//gloop:enforce_gloop_support",
+    ],
     implementation_deps = [
         ":sysinfo",
         "@abseil-cpp//absl/base:core_headers",

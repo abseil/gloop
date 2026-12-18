@@ -21,9 +21,13 @@
 #ifndef THIRD_PARTY_GLOOP_BASE_CANCELLATION_COLORING_H_
 #define THIRD_PARTY_GLOOP_BASE_CANCELLATION_COLORING_H_
 
-#include <sys/types.h>
+#ifndef _WIN32
+#include <sys/types.h>  // IWYU pragma: keep
+#endif
 
 #include <iosfwd>
+
+#include "gloop/base/port.h"  // IWYU pragma: keep
 
 namespace base::internal {
 
