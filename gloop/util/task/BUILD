@@ -38,10 +38,8 @@ cc_library(
     deps = [
         ":task",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:callback",
         "//gloop/concurrent/barrier:incremental_barrier",
         "//gloop/thread",
-        "//gloop/util/functional:to_callback",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:any_invocable",
         "@abseil-cpp//absl/functional:bind_front",

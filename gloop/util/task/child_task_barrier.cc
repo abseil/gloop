@@ -27,9 +27,7 @@
 #include "absl/functional/bind_front.h"
 #include "absl/status/status.h"
 #include "absl/synchronization/mutex.h"
-#include "gloop/base/callback.h"
 #include "gloop/thread/executor.h"
-#include "gloop/util/functional/to_callback.h"
 #include "gloop/util/task/task.h"
 
 namespace util {
@@ -44,12 +42,13 @@ class CustomChildTaskBarrier::State {
 
   void OneChildDoneWithCallback(
       absl::AnyInvocable<void(util::Task*) &&> child_done,
-      Closure* barrier_done, util::Task* child) {
+      absl::AnyInvocable<void() &&> barrier_done, util::Task* child) {
     std::move(child_done)(child);
-    OneChildDone(barrier_done, child);
+    OneChildDone(std::move(barrier_done), child);
   }
 
-  void OneChildDone(Closure* barrier_done, util::Task* child) {
+  void OneChildDone(absl::AnyInvocable<void() &&> barrier_done,
+                    util::Task* child) {
     bool return_early = false;
     absl::Status return_early_status;
     {
@@ -60,7 +59,8 @@ class CustomChildTaskBarrier::State {
       }
     }
     if (return_early) parent_task_->Return(return_early_status);
-    barrier_done->Run();  // This must be last. The last child deletes 'this'.
+    std::move(
+        barrier_done)();  // This must be last. The last child deletes 'this'.
   }
 
   void AllChildrenDone() {
@@ -105,8 +105,7 @@ CustomChildTaskBarrier::~CustomChildTaskBarrier() {
 util::Task* CustomChildTaskBarrier::DoAddChildTaskWithExecutor(
     thread::Executor* executor) {
   return state_->parent_task()->AddChildWithExecutor(
-      absl::bind_front(&State::OneChildDone, state_,
-                       util::functional::ToCallback(barrier_.InvocableInc())),
+      absl::bind_front(&State::OneChildDone, state_, barrier_.InvocableInc()),
       executor);
 }
 
@@ -115,8 +114,7 @@ util::Task* CustomChildTaskBarrier::DoAddChildTaskWithCallbackAndExecutor(
     thread::Executor* executor) {
   return state_->parent_task()->AddChildWithExecutor(
       absl::bind_front(&State::OneChildDoneWithCallback, state_,
-                       std::move(child_done),
-                       util::functional::ToCallback(barrier_.InvocableInc())),
+                       std::move(child_done), barrier_.InvocableInc()),
       executor);
 }
 
