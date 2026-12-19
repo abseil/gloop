@@ -113,6 +113,23 @@ cc_test(
         "//gloop:gloop_test_main",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/types:span",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+    ],
+)
+
+cc_test(
+    name = "reference_counted_no_symbol_map_test",
+    size = "small",
+    srcs = ["reference_counted_no_symbol_map_test.cc"],
+    visibility = ["//visibility:private"],
+    deps = [
+        ":reference_counted",
+        "//gloop:gloop_test_main",
+        "//gloop/util/symbolize",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/types:span",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
     ],
@@ -153,7 +170,9 @@ cc_library(
     hdrs = ["reftracker.h"],
     deps = [
         "//gloop:enforce_gloop_support",
+        "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/types:span",
     ],
     implementation_deps = [
         "//gloop/base:examine_stack",

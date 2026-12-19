@@ -30,6 +30,7 @@
 #include "absl/log/check.h"
 #include "absl/strings/str_format.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/types/span.h"
 #include "gloop/base/examine_stack.h"
 
 namespace util {
@@ -71,6 +72,15 @@ void RefTracker::Remove(const void* owner) {
 }
 
 std::string RefTracker::ListOwners(int* count) const {
+  return ListOwners(count, [](absl::Span<void* const> stack, std::string* out) {
+    DumpPCAndStackTrace(nullptr, const_cast<void**>(stack.data()),
+                        static_cast<int>(stack.size()), &DebugWriteToString,
+                        out);
+  });
+}
+
+std::string RefTracker::ListOwners(int* count,
+                                   StackFormatter format_stack) const {
   std::string result;
   *count = 0;
   using OwnerVec = std::vector<std::pair<const void*, StackTrace>>;
@@ -81,7 +91,7 @@ std::string RefTracker::ListOwners(int* count) const {
     std::copy(owners_.begin(), owners_.end(), owners.begin());
   }
 
-  // Symbolization is slow.  Do it without holding tracked_->mu_.
+  // Formatting or symbolization may be slow. Do it without holding mu_.
   for (int i = 0; i < owners.size(); i++) {
     const OwnerVec::value_type& owner = owners[i];
     const StackTrace& t = owner.second;
@@ -94,8 +104,7 @@ std::string RefTracker::ListOwners(int* count) const {
                             t.count);
     }
 
-    DumpPCAndStackTrace(nullptr, const_cast<void**>(t.stack), t.depth,
-                        &DebugWriteToString, &result);
+    format_stack(absl::MakeConstSpan(t.stack, t.depth), &result);
     *count += t.count;
   }
   return result;
