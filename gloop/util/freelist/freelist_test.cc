@@ -24,7 +24,6 @@
 #include <string>
 
 #include "absl/flags/flag.h"
-#include "absl/log/check.h"
 #include "gloop/util/freelist/freelist_param_testlib.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
