@@ -129,7 +129,7 @@ cc_library(
     deps = [
         ":freelist",
         "//gloop:enforce_gloop_support",
-        "//gloop/thread",
+        "//gloop/thread:threadlocal",
     ],
 )
 
