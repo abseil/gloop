@@ -156,10 +156,12 @@ cc_library(
     name = "rcu",
     srcs = [
         "rcu.cc",
-        "rcu-impl.inc",
     ],
     hdrs = [
         "rcu.h",
+    ],
+    textual_hdrs = [
+        "rcu-impl.inc",
     ],
     visibility = [
         "//gloop/base:__pkg__",
