@@ -49,6 +49,7 @@ cc_test(
         "//gloop:gloop_test_main",
         "//gloop/base:timer",
         "//gloop/thread",
+        "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/synchronization",
