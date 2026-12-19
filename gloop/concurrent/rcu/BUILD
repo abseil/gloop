@@ -111,7 +111,6 @@ cc_test(
         ":view",
         "//gloop:gloop_test_main",
         "//gloop/base:sysinfo",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/synchronization",
         "@google_benchmark//:benchmark",
