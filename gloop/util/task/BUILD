@@ -240,7 +240,6 @@ cc_test(
         ":status_matchers",
         "//gloop:gloop_test_main",
         "//gloop/util/status",
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/status:statusor",
@@ -263,9 +262,7 @@ cc_library(
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/util/status",
-        "//gloop/util/status:status_builder",
         "//gloop/util/status:status_macros",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_builder",
         "@abseil-cpp//absl/status:status_matchers",
