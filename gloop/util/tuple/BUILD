@@ -44,7 +44,7 @@ cc_library(
 cc_library(
     name = "ignore_index",
     hdrs = ["ignore_index.h"],
-    visibility = [":util-tuple"],
+    visibility = ["//visibility:private"],
     deps = [
         "//gloop:enforce_gloop_support",
         "//gloop/util/tuple/components:ignore_index",
