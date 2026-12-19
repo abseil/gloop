@@ -142,7 +142,6 @@ cc_library(
         "//gloop:enforce_gloop_support",
         "//gloop/base:percpu",
         "//gloop/base:scoped_sigmask",
-        "//gloop/base:signal_util_subtle",
         "//gloop/util/atomic_danger",
         "@abseil-cpp//absl/base:malloc_internal",
         "@abseil-cpp//absl/base:no_destructor",
