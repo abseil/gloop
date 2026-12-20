@@ -63,7 +63,7 @@
 #include <sys/sysctl.h>  // how os x figures things out
 #include <sys/time.h>    // for fbsd to get clockinfo
 #elif defined(_WIN32)
-
+#include <process.h>  // getpid
 #include <processthreadsapi.h>
 #include <stringapiset.h>
 #include <winbase.h>
@@ -538,7 +538,7 @@ uint64_t PhysicalMem() {
 #endif  // defined(__native_client__)
 
 // This doesn't seem possible on windows
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
 // ----------------------------------------------------------------------
 // MaxVMArea()
 //    Returns the largest single available VM area. Watch out for race
@@ -1136,7 +1136,7 @@ std::string ProcessExePath(pid_t pid) {
 // ----------------------------------------------------------------------
 
 int Nice() {
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__wasm__)
   // Note: We can't use nice() here, since it always returns 0 due to a
   // problem with the version of glibc we run in production.
   errno = 0;
