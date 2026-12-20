@@ -330,7 +330,6 @@ cc_library(
     visibility = [
         "//gloop/thread:__subpackages__",
         "//thread:__subpackages__",
-        "//thread/fiber:__pkg__",
     ],
     deps = [
         "//gloop:enforce_gloop_support",
