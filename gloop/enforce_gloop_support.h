@@ -52,6 +52,8 @@ consteval void requires_cpp20() {}
  * Test platform support.
  */
 
+#ifndef __EMSCRIPTEN__
+
 #if !defined(__linux__)
 #error "Gloop only supports Linux."
 #endif  // !defined(__linux__)
@@ -92,6 +94,8 @@ static_assert(sizeof(void*) == 8, "Gloop only supports 64-bit platforms.");
     (__GLIBC__ == 2 && __GLIBC_MINOR__ < 39)
 #error "Gloop requires glibc 2.39 or later."
 #endif
+
+#endif  // !__EMSCRIPTEN__
 
 /*
  * Test compiler flags.
