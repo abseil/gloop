@@ -20,15 +20,6 @@
 
 #include "gloop/thread/fiber/init-domain.h"
 
-#include "absl/base/attributes.h"
-#include "absl/base/call_once.h"
-#include "absl/base/internal/raw_logging.h"
-#include "absl/flags/flag.h"
-#include "absl/memory/memory.h"
-#include "absl/strings/str_cat.h"
-#include "absl/strings/string_view.h"
-#include "gloop/base/scheduling/scheduler.h"
-
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif  // __APPLE__
@@ -37,17 +28,28 @@
 #include <sys/resource.h>
 #endif
 
-#include <sys/time.h>
-
 #include <algorithm>
 #include <cstdint>
 #include <memory>
 
+#include "absl/base/attributes.h"
+#include "absl/base/call_once.h"
+#include "absl/base/config.h"
+#include "absl/base/internal/raw_logging.h"
+#include "absl/flags/flag.h"
 #include "absl/log/log.h"
+#include "absl/memory/memory.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
+#include "gloop/base/scheduling/scheduler.h"
 #include "gloop/base/sysinfo.h"
 #include "gloop/thread/fiber/fifolifo-schedulers.h"
 #include "gloop/thread/fiber/futex-domain.h"
 #include "gloop/thread/fiber/pthread-domain.h"
+
+#if defined(ABSL_HAVE_THREAD_SANITIZER) && !defined(__APPLE__)
+#include <sched.h>
+#endif
 
 ABSL_FLAG(int32_t, fibers_default_domain_concurrency, -1,
           "Default domain concurrency, ~NumCPUs() when unspecified");
