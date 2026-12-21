@@ -762,8 +762,48 @@ bool IntervalSet<T, Allocator>::IsDisjoint(
 
 template <typename T, typename Allocator>
 void IntervalSet<T, Allocator>::Union(const IntervalSet& other) {
-  intervals_.insert(other.begin(), other.end());
-  Compact(intervals_.begin(), [](const Interval<T>&) { return true; });
+  if (this == &other || other.empty()) return;
+  if (empty() || intervals_.rbegin()->limit() < other.begin()->start()) {
+    // Use insert() instead of assignment, since this is fundamentally an
+    // insertion operation and shouldn't need to invoke allocator assignment.
+    intervals_.insert(other.begin(), other.end());
+    return;
+  }
+  // Switch from a linear walk to per-interval lookup for sparse inputs.
+  // Benchmarks of uniformly spaced disjoint inserts crossed over at a ratio of
+  // 16-24 for std::string and 32-48 for int; 16 targets the string crossover.
+  constexpr size_t kSparseLookupCrossoverRatio = 16;
+  const bool use_lookup = other.size() <= size() / kSparseLookupCrossoverRatio;
+  const_iterator pos =
+      use_lookup ? intervals_.end() : FindIntersectionCandidate(other);
+  for (const Interval<T>& interval : other) {
+    if (use_lookup) pos = FindIntersectionCandidate(interval);
+    while (pos != intervals_.end() && pos->limit() < interval.start()) {
+      ++pos;
+    }
+    if (pos == intervals_.end() || interval.limit() < pos->start()) {
+      pos = std::next(intervals_.insert(pos, interval));
+      continue;
+    }
+    if (pos->start() <= interval.start() && interval.limit() <= pos->limit()) {
+      continue;
+    }
+    const_iterator first = pos;
+    const_iterator last = pos;
+    ++pos;
+    while (pos != intervals_.end() && pos->start() <= interval.limit()) {
+      last = pos;
+      ++pos;
+    }
+    // Keep `pos` on `merged` only if it extends past `interval`; otherwise the
+    // next interval in `other` is strictly after `merged.limit()`.
+    const bool keep_merged = interval.limit() < last->limit();
+    Interval<T> merged(std::min(first->start(), interval.start()),
+                       keep_merged ? last->limit() : interval.limit());
+    pos = intervals_.erase(first, pos);
+    pos = intervals_.insert(pos, std::move(merged));
+    if (!keep_merged) ++pos;
+  }
 }
 
 template <typename T, typename Allocator>
@@ -1001,9 +1041,9 @@ std::string IntervalSet<T, Allocator>::ToString() const {
 
 // This method compacts the IntervalSet, merging pairs of overlapping intervals
 // into a single interval. In the steady state, the IntervalSet does not contain
-// any such pairs. However, the way the Union() and Add() methods work is to
-// temporarily put the IntervalSet into such a state and then to call Compact()
-// to "fix it up" so that it is no longer in that state.
+// any such pairs. However, the way the Add() method works is to temporarily put
+// the IntervalSet into such a state and then to call Compact() to "fix it up"
+// so that it is no longer in that state.
 //
 // Compact() needs the interval set to allow two intervals [a,b) and [a,c)
 // (having the same start() but different limit()) to briefly coexist in the set
