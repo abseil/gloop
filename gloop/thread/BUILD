@@ -285,6 +285,8 @@ cc_library(
         "//gloop/base:tracecontext",
         "//gloop/base:walltime",
         "//gloop/base/scheduling:scheduling_mode",
+        "//gloop/perftools/tracing",
+        "//gloop/perftools/tracing:tracing_base",
         "//gloop/util/functional:from_callback",
         "//gloop/util/functional:to_callback",
         "//gloop/util/functional:with_context",
@@ -555,6 +557,9 @@ cc_test(
     deps = [
         ":thread",
         "//gloop:gloop_test_main",
+        "//gloop/perftools/tracing:mock_trace_event_listener",
+        "//gloop/perftools/tracing:tracing_base",
+        "//gloop/perftools/tracing:with_trace_event_listener",
         "@abseil-cpp//absl/time",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
