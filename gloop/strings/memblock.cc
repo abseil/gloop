@@ -86,12 +86,20 @@ static int64_t total_mmapped ABSL_GUARDED_BY(total_lock) = 0;
 
 void MemBlock::DiscardPrefix(size_t n) {
   CHECK_LE(n, length());
+  if (n == 0) return;
+  if (extra_ == nullptr) {
+    extra_ = std::make_unique<Extra>(Extra{data_, length_, 0});
+  }
   data_ = reinterpret_cast<char*>(data_) + n;
   length_ -= n;
 }
 
 void MemBlock::DiscardSuffix(size_t n) {
   CHECK_LE(n, length());
+  if (n == 0) return;
+  if (extra_ == nullptr) {
+    extra_ = std::make_unique<Extra>(Extra{data_, length_, 0});
+  }
   length_ -= n;
 }
 
@@ -119,8 +127,11 @@ class SwissMemblock final : public strings::MemBlock {
   static void* operator new(size_t, void* absl_nonnull ptr) { return ptr; }
   Stats GetStats() const override {
     Stats stats = MemBlock::GetStats();
-    // Memblock and data share the same chunk.
-    stats.memory_usage = alloc_size(orig_length());
+    // Memblock and data share the same chunk; MemBlock::GetStats() includes
+    // any outlined Extra struct.
+    stats.memory_usage +=
+        static_cast<int64_t>(alloc_size(orig_length())) -
+        static_cast<int64_t>(sizeof(MemBlock) + orig_length());
     return stats;
   }
 
@@ -212,17 +223,36 @@ bool MemBlock::MLockGeneral(bool allow_partial, size_t mlock_stride,
     mlock_stride = ((mlock_stride + pagesize - 1) / pagesize) * pagesize;
   }
 
+  const size_t orig_len = orig_length();
+  void* const orig_ptr = orig_data();
+  size_t mlock_len = mlocked_length();
+
   size_t target_length;  // We want to mlock this much if possible
-  if (max_bytes != MLOCK_ALL && orig_length_ > static_cast<size_t>(max_bytes))
+  if (max_bytes != MLOCK_ALL && orig_len > static_cast<size_t>(max_bytes))
     target_length = max_bytes;
   else
-    target_length = orig_length_;
+    target_length = orig_len;
+
+  auto sync_mlock_length = [&]() {
+    if (mlock_len > 0) {
+      if (extra_ == nullptr) {
+        extra_ = std::make_unique<Extra>(Extra{orig_ptr, orig_len, 0});
+      }
+      extra_->mlock_length = mlock_len;
+    }
+  };
 
   int failures = 0;
-  while (mlock_length_ + pagesize <= target_length) {
+  while (mlock_len + pagesize <= target_length) {
+    if (orig_ptr == nullptr) {
+      VLOG(1) << "mlock error: null pointer";
+      sync_mlock_length();
+      MUnlock();
+      return false;
+    }
     // Try to mlock some more data
-    char* ptr = reinterpret_cast<char*>(orig_data_) + mlock_length_;
-    size_t leftover = target_length - mlock_length_;
+    char* ptr = reinterpret_cast<char*>(orig_ptr) + mlock_len;
+    size_t leftover = target_length - mlock_len;
     size_t mlock_bytes = leftover;
     if (mlock_stride != 0 && mlock_stride < leftover) {
       // Try to lock just "mlock_stride" bytes here
@@ -232,7 +262,7 @@ bool MemBlock::MLockGeneral(bool allow_partial, size_t mlock_stride,
     int r = mlock(ptr, mlock_bytes);
     VLOG(1) << "mlock: " << mlock_bytes << ": " << r;
     if (r == 0) {
-      mlock_length_ += mlock_bytes;
+      mlock_len += mlock_bytes;
     } else if (allow_partial && (errno == ENOMEM)) {
       failures++;
       if ((failures < 10) && (mlock_bytes >= 10 * pagesize)) {
@@ -242,37 +272,42 @@ bool MemBlock::MLockGeneral(bool allow_partial, size_t mlock_stride,
         VLOG(3) << "Reducing mlock amount to " << mlock_stride;
       } else {
         // Too many ENOMEM errors: just live with what we have so far
-        return (mlock_length_ > 0);
+        sync_mlock_length();
+        return (mlock_len > 0);
       }
     } else {
       // Error!
       VLOG(1) << "mlock error: " << strerror(errno);
+      sync_mlock_length();
       MUnlock();
       return false;
     }
   }
-  VLOG(3) << "Mlocked " << mlock_length_;
+  sync_mlock_length();
+  VLOG(3) << "Mlocked " << mlock_len;
   return true;
 }
 
 void MemBlock::MUnlock() {
-  if (mlock_length_ > 0) {
+  if (extra_ != nullptr && extra_->mlock_length > 0) {
     // solaris wants orig_data to be a char*.  Nobody else cares.
-    int r = munlock(reinterpret_cast<char*>(orig_data_), mlock_length_);
-    VLOG(1) << "munlock: " << mlock_length_ << ": " << r;
-    CHECK_EQ(r, 0) << " Could not unlock memory " << std::hex << orig_data_
-                   << " " << std::dec << mlock_length_ << " "
-                   << strerror(errno);
-    VLOG(3) << "Unlocked memory at " << std::hex << orig_data_ << " "
-            << std::dec << mlock_length_;
-    mlock_length_ = 0;
+    int r = munlock(reinterpret_cast<char*>(extra_->orig_data),
+                    extra_->mlock_length);
+    VLOG(1) << "munlock: " << extra_->mlock_length << ": " << r;
+    CHECK_EQ(r, 0) << " Could not unlock memory " << std::hex
+                   << extra_->orig_data << " " << std::dec
+                   << extra_->mlock_length << " " << strerror(errno);
+    VLOG(3) << "Unlocked memory at " << std::hex << extra_->orig_data << " "
+            << std::dec << extra_->mlock_length;
+    extra_->mlock_length = 0;
   }
 }
 #endif  // GOOGLE_HAVE_MLOCK
 
 MemBlock::Stats MemBlock::GetStats() const {
   Stats stats;
-  stats.memory_usage = sizeof(*this) + orig_length_;
+  stats.memory_usage =
+      sizeof(*this) + (extra_ != nullptr ? sizeof(*extra_) : 0) + orig_length();
   return stats;
 }
 

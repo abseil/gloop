@@ -157,6 +157,37 @@ TEST(EstimatedMemoryUsage, NewedMemBlock) {
   EXPECT_EQ(block->GetStats().memory_usage, 1023 + sizeof(MemBlock));
 }
 
+TEST(MemBlockTest, DiscardZeroAndNonZero) {
+  auto block = std::make_unique<NewedMemBlock>(16);
+  const void* orig_ptr = block->data();
+  EXPECT_EQ(block->orig_data(), orig_ptr);
+  EXPECT_EQ(block->orig_length(), 16);
+  EXPECT_EQ(block->mlocked_length(), 0);
+  EXPECT_EQ(block->GetStats().memory_usage, 16 + sizeof(NewedMemBlock));
+
+  // Zero-length discards should not allocate outlined metadata.
+  block->DiscardPrefix(0);
+  block->DiscardSuffix(0);
+  EXPECT_EQ(block->data(), orig_ptr);
+  EXPECT_EQ(block->length(), 16);
+  EXPECT_EQ(block->orig_data(), orig_ptr);
+  EXPECT_EQ(block->orig_length(), 16);
+  EXPECT_EQ(block->GetStats().memory_usage, 16 + sizeof(NewedMemBlock));
+
+  // Non-zero discards preserve orig_data()/orig_length() and account for
+  // outlined metadata in GetStats().
+  block->DiscardPrefix(3);
+  block->DiscardSuffix(4);
+  EXPECT_EQ(block->data(), static_cast<const char*>(orig_ptr) + 3);
+  EXPECT_EQ(block->length(), 9);
+  EXPECT_EQ(block->orig_data(), orig_ptr);
+  EXPECT_EQ(block->orig_length(), 16);
+  EXPECT_EQ(block->orig_span().data(),
+            static_cast<const unsigned char*>(orig_ptr));
+  EXPECT_EQ(block->orig_span().size(), 16);
+  EXPECT_GT(block->GetStats().memory_usage, 16 + sizeof(NewedMemBlock));
+}
+
 void BM_MemBlockNew(benchmark::State& state) {
   int num_blocks = state.range(0);
   CHECK_EQ(num_blocks & (num_blocks - 1), 0)
