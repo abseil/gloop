@@ -283,7 +283,6 @@ cc_test(
         "//gloop/perftools/tracing:mock_trace_event_listener",
         "//gloop/perftools/tracing:test_only_access",
         "//gloop/perftools/tracing:tracing_base",
-        "//gloop/perftools/tracing:with_trace_event_listener",
         "//gloop/thread",
         "//gloop/util/functional:from_callback",
         "//gloop/util/functional:to_callback",
