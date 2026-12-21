@@ -336,17 +336,34 @@ void CheckZeroIndexOps(absl::Span<const char> mem,
       if (mid_val != values[i - 1]) {
         EXPECT_EQ(dec->LowerBound(mid_val), i);
         EXPECT_FALSE(dec->Exists(mid_val));
+        EXPECT_EQ(dec->Find(mid_val), values.size());
       } else {
         EXPECT_TRUE(dec->Exists(mid_val));
+        const size_t found = dec->Find(mid_val);
+        ASSERT_LT(found, values.size());
+        EXPECT_EQ(values[found], mid_val);
       }
       EXPECT_EQ(dec->LowerBound(values[i]), i);
+      const size_t found = dec->Find(values[i]);
+      ASSERT_LT(found, values.size());
+      EXPECT_EQ(values[found], values[i]);
     } else {
       EXPECT_TRUE(dec->Exists(values[i]));
+      const size_t found = dec->Find(values[i]);
+      ASSERT_LT(found, values.size());
+      EXPECT_EQ(values[found], values[i]);
     }
     ++i;
   }
   if (!values.empty() && values.back() < std::numeric_limits<uint64_t>::max()) {
     queries64.push_back(values.back() + 1);
+    EXPECT_EQ(dec->Find(values.back() + 1), values.size());
+  }
+  if (values.empty() || values.back() < std::numeric_limits<uint64_t>::max()) {
+    EXPECT_EQ(dec->Find(std::numeric_limits<uint64_t>::max()), values.size());
+  }
+  if (values.empty() || values.front() > 0) {
+    EXPECT_EQ(dec->Find(0), values.size());
   }
   queries64.push_back(std::numeric_limits<uint64_t>::max());
   queries32.push_back(std::numeric_limits<uint32_t>::max());
@@ -456,6 +473,42 @@ FUZZ_TEST(CodingTest, Roundtrip)
                  VectorOf(Arbitrary<uint32_t>()),
                  VectorOf(Arbitrary<uint64_t>()),
                  VectorOf(Arbitrary<uint32_t>()));
+
+TEST(CodingTest, Find) {
+  // Empty array.
+  {
+    Encoder2 enc(Options::ZEROS);
+    const std::string mem(enc.Finalize());
+    auto dec = Decoder::Make(mem);
+    ABSL_ASSERT_OK(dec);
+    EXPECT_EQ(dec->Find(0), 0);
+    EXPECT_EQ(dec->Find(1), 0);
+  }
+
+  // Unique values, duplicates, and missing boundary/interior values.
+  {
+    const std::vector<uint64_t> values = {2, 5, 5, 5, 100, 100000};
+    Encoder2 enc(Options::ZEROS);
+    ASSERT_TRUE(enc.Append(values));
+    const std::string mem(enc.Finalize());
+    auto dec = Decoder::Make(mem);
+    ABSL_ASSERT_OK(dec);
+
+    EXPECT_EQ(dec->Find(0), values.size());
+    EXPECT_EQ(dec->Find(1), values.size());
+    EXPECT_EQ(dec->Find(2), 0);
+    EXPECT_EQ(dec->Find(3), values.size());
+    const size_t dup_idx = dec->Find(5);
+    ASSERT_LT(dup_idx, values.size());
+    EXPECT_EQ(values[dup_idx], 5);
+    EXPECT_EQ(dec->Find(6), values.size());
+    EXPECT_EQ(dec->Find(100), 4);
+    EXPECT_EQ(dec->Find(99999), values.size());
+    EXPECT_EQ(dec->Find(100000), 5);
+    EXPECT_EQ(dec->Find(100001), values.size());
+    EXPECT_EQ(dec->Find(std::numeric_limits<uint64_t>::max()), values.size());
+  }
+}
 
 TEST(CodingTest, CutAtWord) {
   // N = 32, max_value = 65 => l = 1
@@ -631,6 +684,13 @@ void CheckDecodable(absl::Span<const char> mem) {
       EXPECT_EQ(dec->UpperBound(v),
                 static_cast<uint32_t>(absl::c_upper_bound(values, v) -
                                       values.begin()));
+      const size_t found = dec->Find(v);
+      if (absl::c_binary_search(values, v)) {
+        ASSERT_LT(found, values.size());
+        EXPECT_EQ(values[found], v);
+      } else {
+        EXPECT_EQ(found, values.size());
+      }
     }
   }
 }

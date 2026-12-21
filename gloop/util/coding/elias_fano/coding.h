@@ -554,8 +554,9 @@ class Decoder {
     return start.value() + (lo > Decode56(start));
   }
 
-  bool Exists(uint64_t v) const {
-    if (ABSL_PREDICT_FALSE(opts_.max_value() < v)) return false;
+  // Returns an index of an element with value v, or size() if v is not present.
+  size_t Find(uint64_t v) const {
+    if (ABSL_PREDICT_FALSE(opts_.max_value() < v)) return opts_.size();
     uint8_t width = opts_.width();
     uint32_t hi = v >> width;
     Index start, limit;
@@ -570,15 +571,17 @@ class Decoder {
     // Note: branchless binary search. There is no guarantee std::binary_search
     // is the same and performance is crucial.
     auto len = limit - start;
-    if (len == Index{0}) return false;
+    if (len == Index{0}) return opts_.size();
     while (len > Index{1}) {
       auto half = len / 2;
       auto mid = start + half;
       start = lo < Decode56(mid) ? start : mid;
       len -= half;
     }
-    return lo == Decode56(start);
+    return lo == Decode56(start) ? start.value() : opts_.size();
   }
+
+  bool Exists(uint64_t v) const { return Find(v) != opts_.size(); }
 
   iterator begin() const {
     return iterator(this, Index(0), FindNextSetBit(BitPos(0)));
