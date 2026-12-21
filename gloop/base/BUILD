@@ -482,9 +482,7 @@ cc_test(
     name = "linux_syscall_support_unittest",
     size = "small",
     srcs = ["linux_syscall_support_unittest.cc"],
-    features = [
-        "-leak_sanitize",
-    ],
+    features = ["-leak_sanitize"],
     linkstatic = 1,
     # Can't use lsan, therefore bypass lsan malloc (see <link>).
     malloc = "//gloop:malloc",
