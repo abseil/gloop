@@ -1402,7 +1402,7 @@ void SetupAlternateSignalHandlerStack(LiveThread* thread_info) {
   }
   // ~LiveThread() will unmap this region.
   thread_info->alt_signal_stack_addr_ = sigstk.ss_sp;
-  thread_info->alt_signal_stack_size_ = sigstk.ss_size;
+  thread_info->alt_signal_stack_size_ = static_cast<uint32_t>(sigstk.ss_size);
 }
 
 }  // namespace
@@ -1438,8 +1438,10 @@ void* Thread::ThreadBody(void* arg) {
   }
 
   // Copy the stack trace of the creator
+  static_assert(std::extent_v<decltype(Thread::creator_stack_)> ==
+                kCreatorStackCount);
   thread_info->creator_stack_depth_ =
-      std::min(kStackCount, this_thread->creator_stack_depth_);
+      std::min(kCreatorStackCount, this_thread->creator_stack_depth_);
   for (int d = 0; d < thread_info->creator_stack_depth_; d++) {
     thread_info->creator_stack_[d] = this_thread->creator_stack_[d];
   }

@@ -26,7 +26,6 @@
 #include <sys/types.h>
 
 #include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -46,6 +45,8 @@ class Note;
 
 // Max number of stack trace entries to extract
 inline constexpr int kStackCount = 128;
+// Max number of creator stack trace entries copied from Thread::creator_stack_.
+inline constexpr int kCreatorStackCount = 32;
 
 // Information about each live thread
 class LiveThread : public gtl::intrusive_link<LiveThread> {
@@ -67,10 +68,10 @@ class LiveThread : public gtl::intrusive_link<LiveThread> {
   // with thread annotations.
   int64_t list_seq_ = 0;
   int creator_stack_depth_;
+  uint32_t alt_signal_stack_size_;
   // Used by LiveThreadList to implement a lock-free list to reduce global
   // synchronization requirements on our intrusive list.
   LiveThread* next_unprocessed_ = nullptr;
-  size_t alt_signal_stack_size_;
   char* name_;
   pthread_t tid_;
   // The stack used by SA_ONSTACK signal handlers in this thread.
@@ -87,7 +88,7 @@ class LiveThread : public gtl::intrusive_link<LiveThread> {
   std::vector<thread::Note*> notes_ ABSL_GUARDED_BY(notes_lock_);
   // Put the creator stack at the end because it is not needed to create
   // or destruct the class and takes up 256 bytes.
-  void* creator_stack_[kStackCount];
+  void* creator_stack_[kCreatorStackCount];
 
   // Create a LiveThread structure for the current thread.  The new
   // thread's name is set to the given name_prefix with "/TID"
