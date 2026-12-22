@@ -27,11 +27,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <utility>
 
 #include "absl/log/check.h"
 #include "gloop/util/coding/varint.h"
+
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__has_include) && \
+    __has_include("tcmalloc/malloc_extension.h")
 #include "tcmalloc/malloc_extension.h"
+#endif
 
 Encoder::Encoder(Encoder&& other)
     : buf_(std::exchange(other.buf_, nullptr)),
@@ -59,8 +64,13 @@ int Encoder::varint32_length(uint32_t v) { return Varint::Length32(v); }
 int Encoder::varint64_length(uint64_t v) { return Varint::Length64(v); }
 
 std::pair<unsigned char*, size_t> Encoder::NewBuffer(size_t size) {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__has_include) && \
+    __has_include("tcmalloc/malloc_extension.h")
   auto res = __size_returning_new(size);
   return {static_cast<unsigned char*>(res.p), res.n};
+#else
+  return {static_cast<unsigned char*>(::operator new(size)), size};
+#endif
 }
 
 void Encoder::DeleteBuffer(unsigned char* buf, size_t size) {

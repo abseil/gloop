@@ -765,8 +765,12 @@ cc_library(
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/strings:str_format",
-        "@tcmalloc//tcmalloc:malloc_extension",
-    ],
+    ] + select({
+        "@platforms//os:linux": [
+            "@tcmalloc//tcmalloc:malloc_extension",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

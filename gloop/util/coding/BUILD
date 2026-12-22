@@ -78,8 +78,12 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:resize_and_overwrite",
         "@abseil-cpp//absl/strings:string_view",
-        "@tcmalloc//tcmalloc:malloc_extension",
-    ],
+    ] + select({
+        "@platforms//os:linux": [
+            "@tcmalloc//tcmalloc:malloc_extension",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

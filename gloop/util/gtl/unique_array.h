@@ -37,7 +37,11 @@
 #include "absl/base/nullability.h"
 #include "absl/base/options.h"
 #include "absl/strings/str_format.h"
+
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__has_include) && \
+    __has_include("tcmalloc/malloc_extension.h")
 #include "tcmalloc/malloc_extension.h"
+#endif
 
 namespace gtl {
 
@@ -422,20 +426,22 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
   // where there is no cookie, the provided `size` can not be validated and we
   // have to trust it, hence we always return `true`.
   //
-  // In debug builds, when there is no `new[]` cookie available, the user
-  // provided size is validated using the allocation size recorded by tcmalloc.
+  // In debug builds on Linux, when there is no `new[]` cookie available, the
+  // user provided size is validated using the allocation size recorded by
+  // tcmalloc.
   template <class ArrayDeleter, class ArrayType>
   constexpr bool size_le_than_cookie(ArrayType const* ptr, size_t size) {
     if constexpr (is_default_deleter<ArrayDeleter>::value) {
       if constexpr (has_array_cookie<ArrayType>::value) {
         size_t cookie = get_array_cookie(ptr);
         return size <= cookie;
-#ifndef NDEBUG
+#if !defined(NDEBUG) && defined(__linux__) && !defined(__ANDROID__) && \
+    defined(__has_include) && __has_include("tcmalloc/malloc_extension.h")
       } else if (auto heap_size = tcmalloc::MallocExtension::GetAllocatedSize(
                      const_cast<std::remove_volatile_t<ArrayType>*>(ptr));
                  heap_size.has_value()) {
         return size * sizeof(ArrayType) <= heap_size.value();
-#endif  // NDEBUG
+#endif
       }
     }
 
