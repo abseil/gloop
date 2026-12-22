@@ -20,6 +20,7 @@
 
 #include "gloop/util/status/status_builder.h"
 
+#include <cstdint>
 #include <memory>
 #include <ostream>
 #include <string>
@@ -126,18 +127,18 @@ absl::Status StatusBuilder::CreateStatusAndConditionallyLog(
       case Rep::LoggingMode::kLogEveryN: {
         struct LogSites {
           absl::Mutex mutex;
-          absl::flat_hash_map<std::pair<const void*, uint>, uint>
+          absl::flat_hash_map<std::pair<const void*, uint32_t>, uint32_t>
               counts_by_file_and_line ABSL_GUARDED_BY(mutex);
         };
         static auto* log_every_n_sites = new LogSites();
 
         log_every_n_sites->mutex.lock();
-        const uint count =
+        const uint32_t count =
             log_every_n_sites
                 ->counts_by_file_and_line[{loc.file_name(), loc.line()}]++;
         log_every_n_sites->mutex.unlock();
 
-        if (count % static_cast<uint>(rep.n) != 0) {
+        if (count % static_cast<uint32_t>(rep.n) != 0) {
           return;
         }
         break;
@@ -145,7 +146,7 @@ absl::Status StatusBuilder::CreateStatusAndConditionallyLog(
       case Rep::LoggingMode::kLogEveryPeriod: {
         struct LogSites {
           absl::Mutex mutex;
-          absl::flat_hash_map<std::pair<const void*, uint>, absl::Time>
+          absl::flat_hash_map<std::pair<const void*, uint32_t>, absl::Time>
               next_log_by_file_and_line ABSL_GUARDED_BY(mutex);
         };
         static auto* log_every_sites = new LogSites();
