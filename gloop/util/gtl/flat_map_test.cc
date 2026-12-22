@@ -1693,6 +1693,37 @@ TEST(FlatMapTest, TrackMovedFrom) {
   for (int i = 0; i < 100; ++i) map.emplace(100 - i, TrackMovedFrom());
 }
 
+#if GTEST_HAS_DEATH_TEST && \
+    defined(_LIBCPP_ABI_BOUNDED_ITERATORS_IN_VECTOR) && !defined(NDEBUG)
+TEST(FlatMapTest, LookupReturnedIteratorsRemainBounded) {
+  gtl::flat_map<int, int> map = {{1, 10}, {2, 20}, {3, 30}};
+  EXPECT_DEATH(
+      {
+        auto it = map.find(1);
+        --it;
+      },
+      "");
+  EXPECT_DEATH(
+      {
+        auto it = map.lower_bound(1);
+        --it;
+      },
+      "");
+  EXPECT_DEATH(
+      {
+        auto it = map.upper_bound(3);
+        ++it;
+      },
+      "");
+  EXPECT_DEATH(
+      {
+        auto range = map.equal_range(3);
+        ++range.second;
+      },
+      "");
+}
+#endif
+
 // TODO: Implement benchmarks.
 
 void BM_Construct(benchmark::State& state) {
