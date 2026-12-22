@@ -129,6 +129,7 @@
 #include "gloop/thread/fiber/fiber-internal.h"  // IWYU pragma: export
 #include "gloop/thread/fiber/fiber-options.h"
 #include "gloop/thread/fiber/fiber.pb.h"
+#include "gloop/thread/fiber/internal/fiber_base.h"
 #include "gloop/thread/fiber/per-domain-counters.h"
 #include "gloop/thread/fiber/select.h"
 #include "gloop/thread/fiber/selectables.h"
@@ -151,7 +152,8 @@ class CancellationList {
   friend class Fiber;
 };
 
-class Fiber : private gtl::intrusive_link<Fiber, CancellationList::Tag> {
+class Fiber : private internal::FiberBase,
+              private gtl::intrusive_link<Fiber, CancellationList::Tag> {
  public:
   // A tag type that disambiguates the root fiber constructor.
   struct RootFiber final {};
@@ -360,8 +362,7 @@ class Fiber : private gtl::intrusive_link<Fiber, CancellationList::Tag> {
   // the root fiber can be joined, so they implicitly know that a reference must
   // exist for their lifetime.
   Scheduler& tree_scheduler_;
-  base::Context context_;       // See comments in Body().
-  const FiberOptions options_;  // Initialized at creation.
+  base::Context context_;  // See comments in Body().
 
   // Contains min(local deadline, parent deadline) [or only local when !parent].
   const absl::Time min_expiry_deadline_;

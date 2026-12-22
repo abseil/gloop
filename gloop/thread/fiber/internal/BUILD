@@ -22,6 +22,16 @@ package(
 )
 
 cc_library(
+    name = "fiber_base",
+    hdrs = ["fiber_base.h"],
+    visibility = ["//gloop/thread/fiber:__pkg__"],
+    deps = [
+        "//gloop:enforce_gloop_support",
+        "//gloop/thread/fiber:fiber-options",
+    ],
+)
+
+cc_library(
     name = "fiber-domain-support",
     srcs = ["fiber-domain-support.cc"],
     hdrs = ["fiber-domain-support.h"],
@@ -31,6 +41,7 @@ cc_library(
         "//thread/fiber/internal:__subpackages__",
     ],
     deps = [
+        ":fiber_base",
         ":fiber_thread_options",
         ":fiber_thread_pool",
         "//gloop:enforce_gloop_support",
@@ -41,6 +52,7 @@ cc_library(
         "//gloop/thread",
         "//gloop/thread:wait_state",
         "//gloop/thread/fiber:fiber-internal",
+        "//gloop/thread/fiber:fiber-options",
         "@abseil-cpp//absl/base",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:raw_logging_internal",
@@ -78,7 +90,6 @@ cc_library(
         "//gloop/base/scheduling:scheduling_mode",
         "//gloop/thread",
         "//gloop/thread:wait_state",
-        "//gloop/thread/fiber:channel",
         "//gloop/thread/fiber:scheduler_types",
         "//gloop/util/gtl:intrusive_list",
         "@abseil-cpp//absl/base:core_headers",

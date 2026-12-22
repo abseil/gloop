@@ -37,8 +37,10 @@
 #include "gloop/base/scheduling/scheduler.h"
 #include "gloop/base/static_threadlocal.h"
 #include "gloop/thread/fiber/fiber-internal.h"
+#include "gloop/thread/fiber/fiber-options.h"
 #include "gloop/thread/fiber/internal/fiber-thread-options.h"
 #include "gloop/thread/fiber/internal/fiber-thread-pool.h"
+#include "gloop/thread/fiber/internal/fiber_base.h"
 #include "gloop/thread/thread_options.h"
 
 using ::base::scheduling::Schedulable;
@@ -111,7 +113,8 @@ int StackSizeClass(base::scheduling::Schedulable* schedulable,
         0, default_stack_size);
 
   size_t requested_stack_size =
-      reinterpret_cast<thread::Fiber*>(schedulable->managed_arg())
+      reinterpret_cast<const thread::internal::FiberBase*>(
+          schedulable->managed_arg())
           ->options()
           .GetStackSize();
   return thread::internal::InternalRequestedStackSizeToStackSizeClass(

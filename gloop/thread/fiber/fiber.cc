@@ -53,6 +53,7 @@
 #include "gloop/thread/fiber/fiber.pb.h"
 #include "gloop/thread/fiber/fifolifo-schedulers.h"
 #include "gloop/thread/fiber/init-domain.h"
+#include "gloop/thread/fiber/internal/fiber_base.h"
 #include "gloop/thread/fiber/per-domain-counters.h"
 #include "gloop/thread/fiber/select.h"
 #include "gloop/thread/fiber/selectables.h"
@@ -180,7 +181,8 @@ static Scheduler* absl_nonnull InitTreeScheduler(
 const Fiber* FiberHelpers::FiberFromSchedulable(
     const base::scheduling::Schedulable* sched) {
   if (!base::scheduling::IsFiberAttached(sched)) return nullptr;
-  return reinterpret_cast<const Fiber*>(sched->managed_arg());
+  return static_cast<const Fiber*>(
+      reinterpret_cast<const FiberBase*>(sched->managed_arg()));
 }
 
 // static
@@ -243,13 +245,15 @@ absl::AnyInvocable<void() &&> InternalChildFiberScoped(
 
 // Adapter for Domain::CreateExectuableSchedulable()
 void Fiber::InvokeFiberBody(void* fiber_ptr) {  // static
-  Fiber* fiber = reinterpret_cast<Fiber*>(fiber_ptr);
+  Fiber* fiber =
+      static_cast<Fiber*>(static_cast<internal::FiberBase*>(fiber_ptr));
   fiber->Body();
 }
 
 Fiber::Fiber(Unstarted, const FiberOptions& options, Invocable invocable,
              Fiber* parent)
-    : type_(invocable ? fiber::FIBER_TYPE_NORMAL : fiber::FIBER_TYPE_DYNAMIC),
+    : FiberBase(options),
+      type_(invocable ? fiber::FIBER_TYPE_NORMAL : fiber::FIBER_TYPE_DYNAMIC),
       parent_(parent),
       work_(std::move(invocable)),
       tree_scheduler_(parent_->tree_scheduler_),
@@ -265,7 +269,6 @@ Fiber::Fiber(Unstarted, const FiberOptions& options, Invocable invocable,
                    ? base::Context(base::Context::kThread, options.name())
                    : base::BackgroundContext();
       }()),
-      options_(options),
       min_expiry_deadline_(std::min(base::CurrentContext().deadline(),
                                     parent_->min_expiry_deadline_)),
       expiry_(
@@ -288,14 +291,14 @@ Fiber::Fiber(Unstarted, const FiberOptions& options, Invocable invocable,
 }
 
 Fiber::Fiber(Unstarted, Invocable invocable, TreeOptions&& tree_options)
-    : type_(invocable ? fiber::FIBER_TYPE_NORMAL : fiber::FIBER_TYPE_DYNAMIC),
+    : FiberBase(tree_options.fiber_options()),
+      type_(invocable ? fiber::FIBER_TYPE_NORMAL : fiber::FIBER_TYPE_DYNAMIC),
       parent_(nullptr),
       work_(std::move(invocable)),
       tree_scheduler_(*internal::InitTreeScheduler(tree_options)),
       context_(type_ == fiber::FIBER_TYPE_NORMAL
                    ? tree_options.consume_context(this)
                    : base::BackgroundContext()),
-      options_(tree_options.fiber_options()),
       // For dynamic fibers, this will be `InfiniteFuture` since
       // `BackgroundContext` has no deadline.
       min_expiry_deadline_(context_.deadline()),
@@ -348,12 +351,15 @@ bool Fiber::IsFiber() { return *GetPerThreadFiberPtr() != nullptr; }
 void Fiber::Start() {
   DVLOG(2) << "F " << this << " starting; parent = " << parent_;
 
+  // Store a FiberBase* so fiber-domain-support can read options() without
+  // depending on the full Fiber definition.
+  internal::FiberBase* const fiber_base = this;
   base::scheduling::Schedulable* schedulable;
   schedulable = tree_scheduler_.domain()->CreateExecutableSchedulable(
-      &tree_scheduler_, InvokeFiberBody, this);
-  DCHECK(schedulable->managed_arg() == reinterpret_cast<intptr_t>(this));
+      &tree_scheduler_, InvokeFiberBody, fiber_base);
+  DCHECK(schedulable->managed_arg() == reinterpret_cast<intptr_t>(fiber_base));
   // The fiber is detached from the schedulable at the end of Fiber::Body().
-  base::scheduling::InternalAttachFiber(schedulable, this);
+  base::scheduling::InternalAttachFiber(schedulable, fiber_base);
 
   base::scheduling::Downcalls::Post(schedulable);
 }
@@ -416,7 +422,8 @@ void Fiber::Body() {
   // A call to fiber_stats::Get() pulls fibers out of schedulables; but
   // after this call the fiber can be destroyed, so we "detach" this fiber
   // from its schedulable (attached in Fiber::Start()).
-  base::scheduling::InternalDetachFiber(this);
+  base::scheduling::InternalDetachFiber(
+      static_cast<internal::FiberBase*>(this));
 
   // Reset current fiber name as this thread may be recycled, and we don't want
   // misattribution until someone else sets an explicit name for this thread.

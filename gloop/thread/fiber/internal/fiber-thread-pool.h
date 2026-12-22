@@ -43,7 +43,6 @@
 #include "gloop/base/scheduling/scheduler.h"
 #include "gloop/base/scheduling/scheduling_mode.h"
 #include "gloop/base/spinlock.h"
-#include "gloop/thread/fiber/channel.h"
 #include "gloop/thread/fiber/internal/fiber-thread-options.h"
 #include "gloop/thread/fiber/scheduler-types.h"
 #include "gloop/thread/thread.h"
