@@ -36,7 +36,7 @@
 // --slight performance penalty for encoding and decoding the size
 //
 // This class could be further extended if there's demand, for example by adding
-// comparators, support for STL hashing, a Shrink() method, etc.
+// ordering comparators, a Shrink() method, etc.
 
 #ifndef THIRD_PARTY_GLOOP_STRINGS_ARENA_STRING_H__
 #define THIRD_PARTY_GLOOP_STRINGS_ARENA_STRING_H__
@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 
 #include "absl/base/optimization.h"
 #include "absl/strings/string_view.h"
@@ -88,6 +89,18 @@ class ArenaString {
   absl::string_view str() const { return Decode(enc_); }
   int size() const { return Decode(enc_).size(); }
   const char* data() const { return enc_; }
+
+  friend bool operator==(const ArenaString& lhs, const ArenaString& rhs) {
+    return lhs.str() == rhs.str();
+  }
+  friend bool operator!=(const ArenaString& lhs, const ArenaString& rhs) {
+    return !(lhs == rhs);
+  }
+
+  template <typename H>
+  friend H AbslHashValue(H h, const ArenaString& s) {
+    return H::combine(std::move(h), s.str());
+  }
 
   //////// Static methods for manually encoding and decoding.
 
