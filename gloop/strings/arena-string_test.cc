@@ -25,12 +25,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "absl/base/casts.h"
 #include "absl/container/fixed_array.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/flags/declare.h"
 #include "absl/flags/flag.h"
+#include "absl/hash/hash.h"
+#include "absl/hash/hash_testing.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/random/random.h"
@@ -174,6 +178,67 @@ TEST(ArenaStringTest, Empty) {
   EXPECT_TRUE(ArenaString().empty());
   EXPECT_TRUE(ArenaString("", &arena).empty());
   EXPECT_FALSE(ArenaString("a", &arena).empty());
+}
+
+TEST(ArenaStringTest, EqualityAndHash) {
+  UnsafeArena arena(1 << 12);
+  const std::string long_a(200, 'a');
+  const std::string long_b(200, 'b');
+  const std::string with_nul("a\0b", 3);
+  const std::string with_nul_diff("a\0c", 3);
+
+  const ArenaString empty_default;
+  const ArenaString empty_assigned("", &arena);
+  const ArenaString short_a1("hello", &arena);
+  const ArenaString short_a2("hello", &arena);
+  const ArenaString short_b("world", &arena);
+  const ArenaString arena_long_a(long_a, &arena);
+  const ArenaString arena_long_b(long_b, &arena);
+  const ArenaString arena_nul(with_nul, &arena);
+  const ArenaString arena_nul_diff(with_nul_diff, &arena);
+
+  EXPECT_EQ(empty_default, empty_assigned);
+  EXPECT_EQ(short_a1, short_a2);
+  EXPECT_NE(short_a1, short_b);
+  EXPECT_NE(empty_default, short_a1);
+  EXPECT_NE(arena_long_a, arena_long_b);
+  EXPECT_NE(arena_nul, arena_nul_diff);
+
+  EXPECT_TRUE(absl::VerifyTypeImplementsAbslHashCorrectly({
+      empty_default,
+      empty_assigned,
+      short_a1,
+      short_a2,
+      short_b,
+      arena_long_a,
+      arena_long_b,
+      arena_nul,
+      arena_nul_diff,
+      ArenaString(long_a, &arena),
+      ArenaString(with_nul, &arena),
+  }));
+
+  absl::flat_hash_set<ArenaString> absl_set;
+  absl_set.insert(empty_default);
+  absl_set.insert(empty_assigned);
+  absl_set.insert(short_a1);
+  absl_set.insert(short_a2);
+  absl_set.insert(arena_long_a);
+  absl_set.insert(arena_nul);
+  EXPECT_EQ(absl_set.size(), 4);
+  EXPECT_TRUE(absl_set.contains(ArenaString("hello", &arena)));
+  EXPECT_FALSE(absl_set.contains(short_b));
+
+  std::unordered_set<ArenaString, absl::Hash<ArenaString>> std_set;
+  std_set.insert(empty_default);
+  std_set.insert(empty_assigned);
+  std_set.insert(short_a1);
+  std_set.insert(short_a2);
+  std_set.insert(arena_long_a);
+  std_set.insert(arena_nul);
+  EXPECT_EQ(std_set.size(), 4);
+  EXPECT_EQ(std_set.count(ArenaString("hello", &arena)), 1);
+  EXPECT_EQ(std_set.count(short_b), 0);
 }
 
 //////////////////////////////// Benchmarks ////////////////////////////////
