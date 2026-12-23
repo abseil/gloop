@@ -646,6 +646,11 @@ static void TMDestroyExitingThreads(
   for (size_t i = 0; i != exiting_threads->size(); i++) {
     TMThread* thread = (*exiting_threads)[i].thread;
     TMPool* pool = (*exiting_threads)[i].pool;
+    // NOTE: When called from TMOverseer(), this blocks the single process-wide
+    // overseer until the worker finishes exiting, including all thread-local
+    // destructors. Deadlock can occur if such a thread-local destructor waits
+    // on a closure scheduled on a ThreadManager, since it may be assigned to a
+    // pool with no threads, and TMOverseer() is blocked from creating threads.
     thread->t->Join();
     if (watchdog) {
       // Join() might block, so give ourselves the best chance at not expiring
@@ -809,9 +814,15 @@ static bool TMAddToPool(absl::AnyInvocable<void() &&> cb,
     t->not_idle_cv.SignalAll();
   } else {  // wake overseer if pool_queue transitioned from empty to non-empty
             // there are no idle threads and none just starting.
+    // KNOWN BUG: Pools that have killed a thread will not wake the overseer to
+    // create one, and will wait for the next periodic sweep (up to 1 second).
+    // This was not initially intended, but is now long-standing behavior.
+    // `created`, `running`, and `exiting` are all monotonic lifetime counters
+    // (`running` is not decremented on thread exit). Once `exiting > 0`,
+    // `running == created - exiting` is false whenever all created threads
+    // have started, so TMAddToPool() stops requesting overseer wakeups.
     wake_overseer =
-        (was_no_work &&
-         (pool->running == pool->created - pool->exiting));  // No idle threads
+        (was_no_work && (pool->running == pool->created - pool->exiting));
   }
   return wake_overseer;
 }
@@ -852,6 +863,17 @@ static int64_t TMOverseePoolInterval(
       // no work to do, or we already have threads to do it
       TMKillIdleThreads(pool, now_ms);
       pool_delay_until_ms = 0;
+      // KNOWN BUG: Work assigned to a 0-thread pool can be delayed up to 50 ms.
+      // This was not initially intended, but is now long-standing behavior.
+      // Two consecutive overseer sweeps (periodic or wakeup-driven) that
+      // see either idle threads or no queued work will arm a self-refreshing
+      // 50 ms `delay_until_ms`. Until each 50 ms window expires, wakeups for
+      // this pool are suppressed and no new worker thread can be created.
+      // This stalls work entirely if the pool has no threads, and delays
+      // scale-up when all threads become busy. TMOverseer() caps sleep at the
+      // smallest `pool_delay_until_ms`, so any one such pool forces the
+      // overseer to wake unnecessarily every 50 ms, and multiple unaligned
+      // pools cause even more wakeups.
       if (pool->overseer_saw_idle) {  // delay if it keeps happening
         pool_delay_until_ms = now_ms + kTMOverseerIdleSleepMS;
       }
@@ -968,6 +990,10 @@ static void TMOverseer() {
 
     WaitStateScope scope(WaitStateScope::WaitState::kWaitingForWork);
     if (ignore_wakeup_requests) {
+      // KNOWN BUG: Any pool can force a sleep (up to 1 second) that affects all
+      // pools in all ThreadManagers, delaying their wakeups and thread scaling.
+      // Pools delay their own wakeups with `pool->delay_until_ms`, making this
+      // global mechanism unnecessary, but it is now long-standing behavior.
       absl::SleepFor(deadline - absl::Now());
       // Clear any ignored wakeup request, since the overseer is waking up now.
       tm_overseer_wakeup_mu.lock();
