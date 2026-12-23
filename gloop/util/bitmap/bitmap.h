@@ -136,7 +136,7 @@ class BasicBitmap {
   // Creates a BasicBitmap with the given sequence of boolean values as bits.
   explicit BasicBitmap(const absl::Span<const bool> values)
       : BasicBitmap(values.size()) {
-    int index = 0;
+    size_type index = 0;
     for (bool value : values) {
       Set(index++, value);
     }
@@ -1131,7 +1131,7 @@ bool BasicBitmap<W>::FindPreviousBitInVector(bool complement, const W* words,
   const size_type bit_index = *bit_index_inout;
   size_t map_index = bit_index >> kLogIntBits;
   const size_t map_limit = limit >> kLogIntBits;
-  const size_t bit_limit_mask = kAllOnesWord << (limit & (kIntBits - 1));
+  const Word bit_limit_mask = kAllOnesWord << (limit & (kIntBits - 1));
   MutableWord one_word = words[map_index];
   if (complement) one_word = ~one_word;
 
