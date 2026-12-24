@@ -1876,6 +1876,86 @@ TEST_F(SubProcessTest, StartToleratesAlreadyClosedChildFd) {
   EXPECT_EQ(0, proc.exit_status());
 }
 
+TEST_F(SubProcessTest, StartClosesSetChannelFdsOnSocketpairFailure) {
+  int stdout_pipe[2];
+  ASSERT_EQ(pipe(stdout_pipe), 0);
+  absl::Cleanup close_stdout_read = [&stdout_pipe]() { close(stdout_pipe[0]); };
+  absl::Cleanup close_stdout_write = [&stdout_pipe]() {
+    close(stdout_pipe[1]);
+  };
+
+  int stdin_pipe[2];
+  ASSERT_EQ(pipe(stdin_pipe), 0);
+  absl::Cleanup close_stdin_read = [&stdin_pipe]() { close(stdin_pipe[0]); };
+  absl::Cleanup close_stdin_write = [&stdin_pipe]() { close(stdin_pipe[1]); };
+
+  // Leave channel 3 unset so both populated and unset `set_fd_` entries are
+  // exercised alongside duplicate FDs across CHAN_STDOUT and CHAN_STDERR.
+  SubProcess sp(/*nfds=*/4);
+  sp.SetProgram("/bin/echo", {"echo", "reused"});
+  sp.SetChannelFD(CHAN_STDIN, stdin_pipe[0]);
+  sp.SetChannelFD(CHAN_STDOUT, stdout_pipe[1]);
+  sp.SetChannelFD(CHAN_STDERR, stdout_pipe[1]);
+
+  bool started = true;
+  int start_errno = 0;
+  int stdin_getfd_rc = 0;
+  int stdin_getfd_errno = 0;
+  int stdout_getfd_rc = 0;
+  int stdout_getfd_errno = 0;
+  {
+    struct rlimit saved_rlim;
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &saved_rlim), 0);
+    struct rlimit zero_rlim = saved_rlim;
+    zero_rlim.rlim_cur = 0;
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &zero_rlim), 0);
+    absl::Cleanup restore_rlim = [&saved_rlim]() {
+      EXPECT_EQ(setrlimit(RLIMIT_NOFILE, &saved_rlim), 0);
+    };
+
+    std::move(close_stdin_read).Cancel();
+    std::move(close_stdout_write).Cancel();
+    started = sp.Start();
+    start_errno = errno;
+
+    // Probe while RLIMIT_NOFILE is still 0 so no other thread can open and
+    // reuse these FD numbers before fcntl() runs.
+    stdin_getfd_rc = fcntl(stdin_pipe[0], F_GETFD);
+    stdin_getfd_errno = errno;
+    stdout_getfd_rc = fcntl(stdout_pipe[1], F_GETFD);
+    stdout_getfd_errno = errno;
+  }
+
+  EXPECT_FALSE(started);
+  EXPECT_EQ(start_errno, EMFILE);
+  EXPECT_FALSE(sp.running());
+  EXPECT_EQ(sp.exit_status(), SubProcess::kExecFailed);
+  EXPECT_THAT(sp.error_text(), HasSubstr(base::StrError(EMFILE)));
+  EXPECT_EQ(stdin_getfd_rc, -1);
+  EXPECT_EQ(stdin_getfd_errno, EBADF);
+  EXPECT_EQ(stdout_getfd_rc, -1);
+  EXPECT_EQ(stdout_getfd_errno, EBADF);
+
+  // Verify `set_fd_` was reset so the SubProcess can be reused.
+  int reuse_pipe[2];
+  ASSERT_EQ(pipe(reuse_pipe), 0);
+  absl::Cleanup close_reuse_read = [&reuse_pipe]() { close(reuse_pipe[0]); };
+  sp.SetChannelFD(CHAN_STDOUT, reuse_pipe[1]);
+  ASSERT_TRUE(sp.Start()) << sp.error_text();
+  ASSERT_TRUE(sp.Wait());
+  EXPECT_EQ(sp.exit_status(), 0);
+
+  std::string output;
+  char buf[64];
+  ssize_t bytes_read = 0;
+  while ((bytes_read =
+              TEMP_FAILURE_RETRY(read(reuse_pipe[0], buf, sizeof(buf)))) > 0) {
+    output.append(buf, bytes_read);
+  }
+  EXPECT_EQ(bytes_read, 0);
+  EXPECT_EQ(output, "reused\n");
+}
+
 enum class FailWhen { NEVER, EARLY, LATE };
 
 enum class FailHow {

@@ -546,8 +546,9 @@ class SubProcess {
   //    previously-specified action for the channel.
   //
   //    This must be called for each process started, before it is
-  //    started.  When the process is started, all of the descriptors
-  //    provided to SetChannelFD() are closed (in the parent process).
+  //    started.  When Start() is called, all of the descriptors
+  //    provided to SetChannelFD() are closed (in the parent process),
+  //    even if Start() returns false.
   //
   //    Fatal error conditions:
   //      Invalid channel number;
