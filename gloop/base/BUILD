@@ -26,6 +26,12 @@ load(
 )
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
+package(
+    default_applicable_licenses = ["//gloop:license"],
+    default_visibility = [":base_implementation"],
+    features = ["header_modules"],
+)
+
 # Dependencies of //gloop/base that rely on POSIX support.
 POSIX_DEPS = [
     ":mutex_yield",
@@ -44,12 +50,6 @@ package_group(
         "//gloop/base/...",
         "//gloop/concurrent/...",
     ],
-)
-
-package(
-    default_applicable_licenses = ["//gloop:license"],
-    default_visibility = [":base_implementation"],
-    features = ["header_modules"],
 )
 
 cc_library(
