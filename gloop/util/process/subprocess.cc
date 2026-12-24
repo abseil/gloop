@@ -258,7 +258,24 @@ struct SubProcess::ChildBuffers {
 //  process map.
 namespace {
 typedef absl::flat_hash_map<pid_t, SubProcess*> ProcessMap;
-};
+
+// Closes each unique open descriptor in `set_fd` and resets every entry to -1,
+// preserving `errno`.
+void CloseAndResetSetChannelFds(gtl::UniqueArray<int>& set_fd) {
+  const int saved_errno = errno;
+  absl::flat_hash_set<int> to_close;
+  for (int& fd : set_fd) {
+    if (fd >= 0) {
+      to_close.insert(fd);
+      fd = -1;
+    }
+  }
+  for (int fd : to_close) {
+    sys_close(fd);
+  }
+  errno = saved_errno;
+}
+}  // namespace
 static ProcessMap* process_map;  // under subproc_mu
 
 static bool using_selectserver = false;  // under subproc_mu
@@ -491,8 +508,9 @@ void SubProcess::SetChannelAction(Channel chan, ChannelAction action) {
 //    previously-specified action for the channel.
 //
 //    This must be called for each process started, before it is
-//    started.  When the process is started, all of the descriptors
-//    provided to SetChannelFD() are closed (in the parent process).
+//    started.  When Start() is called, all of the descriptors
+//    provided to SetChannelFD() are closed (in the parent process),
+//    even if Start() returns false.
 //
 //    @param chan The channel being considered.
 //    @param fd The file descriptor to attach to the given channel.
@@ -866,6 +884,7 @@ bool SubProcess::Start() {
   //  Unconditionally close all open files.
   if (execve_fd_ >= CHAN_STDIN && execve_fd_ < num_chan()) {
     LOG(WARNING) << "File descriptor to program is in Channel range.";
+    CloseAndResetSetChannelFds(set_fd_);
     return false;
   }
 
@@ -1534,7 +1553,8 @@ void SubProcess::ForkAndExec(bool* success) {
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0) {
     int tmp_errno = errno;
-    error_text_ = base::StrError(errno);
+    CloseAndResetSetChannelFds(set_fd_);
+    error_text_ = base::StrError(tmp_errno);
     errno = tmp_errno;
     PLOG(ERROR) << "socketpair() failed";
     errno = tmp_errno;
@@ -1878,11 +1898,16 @@ void SubProcess::ForkAndExec(bool* success) {
   }
 
   if (pid < 0) {
+    for (int& fd : set_fd_) {
+      fd = -1;
+    }
     error_text_ = base::StrError(clone_errno);
     LOG(ERROR) << "clone() failed - pid = " << pid
                << ", errno = " << clone_errno << ": " << error_text_;
     close(pair[0]);
     close(pair[1]);
+    child_to_parent_fd_ = -1;
+    child_buffers_.reset();
     errno = clone_errno;
     return;
   }

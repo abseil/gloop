@@ -1876,6 +1876,167 @@ TEST_F(SubProcessTest, StartToleratesAlreadyClosedChildFd) {
   EXPECT_EQ(0, proc.exit_status());
 }
 
+TEST_F(SubProcessTest, StartClosesSetChannelFdsOnSocketpairFailure) {
+  int stdout_pipe[2];
+  ASSERT_EQ(pipe(stdout_pipe), 0);
+  absl::Cleanup close_stdout_read = [&stdout_pipe]() { close(stdout_pipe[0]); };
+  absl::Cleanup close_stdout_write = [&stdout_pipe]() {
+    close(stdout_pipe[1]);
+  };
+
+  int stdin_pipe[2];
+  ASSERT_EQ(pipe(stdin_pipe), 0);
+  absl::Cleanup close_stdin_read = [&stdin_pipe]() { close(stdin_pipe[0]); };
+  absl::Cleanup close_stdin_write = [&stdin_pipe]() { close(stdin_pipe[1]); };
+
+  // Leave channel 3 unset so both populated and unset `set_fd_` entries are
+  // exercised alongside duplicate FDs across CHAN_STDOUT and CHAN_STDERR.
+  SubProcess sp(/*nfds=*/4);
+  sp.SetProgram("/bin/echo", {"echo", "reused"});
+  sp.SetChannelFD(CHAN_STDIN, stdin_pipe[0]);
+  sp.SetChannelFD(CHAN_STDOUT, stdout_pipe[1]);
+  sp.SetChannelFD(CHAN_STDERR, stdout_pipe[1]);
+
+  bool started = true;
+  int start_errno = 0;
+  int stdin_getfd_rc = 0;
+  int stdin_getfd_errno = 0;
+  int stdout_getfd_rc = 0;
+  int stdout_getfd_errno = 0;
+  {
+    struct rlimit saved_rlim;
+    ASSERT_EQ(getrlimit(RLIMIT_NOFILE, &saved_rlim), 0);
+    struct rlimit zero_rlim = saved_rlim;
+    zero_rlim.rlim_cur = 0;
+    ASSERT_EQ(setrlimit(RLIMIT_NOFILE, &zero_rlim), 0);
+    absl::Cleanup restore_rlim = [&saved_rlim]() {
+      EXPECT_EQ(setrlimit(RLIMIT_NOFILE, &saved_rlim), 0);
+    };
+
+    std::move(close_stdin_read).Cancel();
+    std::move(close_stdout_write).Cancel();
+    started = sp.Start();
+    start_errno = errno;
+
+    // Probe while RLIMIT_NOFILE is still 0 so no other thread can open and
+    // reuse these FD numbers before fcntl() runs.
+    stdin_getfd_rc = fcntl(stdin_pipe[0], F_GETFD);
+    stdin_getfd_errno = errno;
+    stdout_getfd_rc = fcntl(stdout_pipe[1], F_GETFD);
+    stdout_getfd_errno = errno;
+  }
+
+  EXPECT_FALSE(started);
+  EXPECT_EQ(start_errno, EMFILE);
+  EXPECT_FALSE(sp.running());
+  EXPECT_EQ(sp.exit_status(), SubProcess::kExecFailed);
+  EXPECT_THAT(sp.error_text(), HasSubstr(base::StrError(EMFILE)));
+  EXPECT_EQ(stdin_getfd_rc, -1);
+  EXPECT_EQ(stdin_getfd_errno, EBADF);
+  EXPECT_EQ(stdout_getfd_rc, -1);
+  EXPECT_EQ(stdout_getfd_errno, EBADF);
+
+  // Verify `set_fd_` was reset on all channels so the SubProcess can be reused.
+  int reuse_pipe[2];
+  ASSERT_EQ(pipe(reuse_pipe), 0);
+  absl::Cleanup close_reuse_read = [&reuse_pipe]() { close(reuse_pipe[0]); };
+  sp.SetChannelAction(CHAN_STDIN, ACTION_CLOSE);
+  sp.SetChannelFD(CHAN_STDOUT, reuse_pipe[1]);
+  sp.SetChannelAction(CHAN_STDERR, ACTION_CLOSE);
+  ASSERT_TRUE(sp.Start()) << sp.error_text();
+  ASSERT_TRUE(sp.Wait());
+  EXPECT_EQ(sp.exit_status(), 0);
+
+  std::string output;
+  char buf[64];
+  ssize_t bytes_read = 0;
+  while ((bytes_read =
+              TEMP_FAILURE_RETRY(read(reuse_pipe[0], buf, sizeof(buf)))) > 0) {
+    output.append(buf, bytes_read);
+  }
+  EXPECT_EQ(bytes_read, 0);
+  EXPECT_EQ(output, "reused\n");
+}
+
+TEST_F(SubProcessTest, StartClosesSetChannelFdsWhenExecveFdInChannelRange) {
+  class OverridableNumChanSubProcess : public SubProcess {
+   public:
+    explicit OverridableNumChanSubProcess(int nfds)
+        : SubProcess(nfds), overridden_num_chan_(nfds) {}
+    OverridableNumChanSubProcess(const OverridableNumChanSubProcess&) = delete;
+    OverridableNumChanSubProcess& operator=(
+        const OverridableNumChanSubProcess&) = delete;
+
+    int num_chan() const override { return overridden_num_chan_; }
+    void set_num_chan(int num_chan) { overridden_num_chan_ = num_chan; }
+
+   private:
+    int overridden_num_chan_;
+  };
+
+  constexpr int kNfds = 4;
+  int exec_fd = open("/bin/true", O_RDONLY);
+  ASSERT_GE(exec_fd, 0);
+  absl::Cleanup close_exec_fd = [&exec_fd]() { close(exec_fd); };
+  if (exec_fd < kNfds) {
+    int moved_exec_fd = fcntl(exec_fd, F_DUPFD_CLOEXEC, kNfds);
+    ASSERT_GE(moved_exec_fd, kNfds);
+    close(exec_fd);
+    exec_fd = moved_exec_fd;
+  }
+
+  int stdout_pipe[2];
+  ASSERT_EQ(pipe(stdout_pipe), 0);
+  absl::Cleanup close_stdout_read = [&stdout_pipe]() { close(stdout_pipe[0]); };
+  absl::Cleanup close_stdout_write = [&stdout_pipe]() {
+    close(stdout_pipe[1]);
+  };
+  ASSERT_EQ(fcntl(stdout_pipe[0], F_SETFL, O_NONBLOCK), 0);
+
+  int stdin_pipe[2];
+  ASSERT_EQ(pipe(stdin_pipe), 0);
+  absl::Cleanup close_stdin_read = [&stdin_pipe]() { close(stdin_pipe[0]); };
+  absl::Cleanup close_stdin_write = [&stdin_pipe]() { close(stdin_pipe[1]); };
+  ASSERT_EQ(fcntl(stdin_pipe[1], F_SETFL, O_NONBLOCK), 0);
+
+  OverridableNumChanSubProcess sp(kNfds);
+  absl::Cleanup restore_num_chan = [&sp]() { sp.set_num_chan(kNfds); };
+  sp.SetProgram(exec_fd, {"true"});
+  sp.SetChannelFD(CHAN_STDIN, stdin_pipe[0]);
+  sp.SetChannelFD(CHAN_STDOUT, stdout_pipe[1]);
+  sp.SetChannelFD(CHAN_STDERR, stdout_pipe[1]);
+
+  // Widen num_chan() after SetProgram() to reach Start()'s channel-range
+  // early-return guard.
+  sp.set_num_chan(exec_fd + 1);
+  std::move(close_stdin_read).Cancel();
+  std::move(close_stdout_write).Cancel();
+  EXPECT_FALSE(sp.Start());
+  EXPECT_FALSE(sp.running());
+
+  // Non-blocking EOF / EPIPE confirms both channel FDs were closed without
+  // racing on FD number reuse or blocking on regression.
+  char byte = 0;
+  EXPECT_EQ(TEMP_FAILURE_RETRY(read(stdout_pipe[0], &byte, 1)), 0);
+  EXPECT_EQ(TEMP_FAILURE_RETRY(write(stdin_pipe[1], "x", 1)), -1);
+  EXPECT_EQ(errno, EPIPE);
+
+  // `exec_fd` is not owned by SubProcess and must remain open for reuse.
+  EXPECT_NE(fcntl(exec_fd, F_GETFD), -1);
+
+  // Restore num_chan() and verify all `set_fd_` slots were reset for reuse.
+  sp.set_num_chan(kNfds);
+  int reuse_pipe[2];
+  ASSERT_EQ(pipe(reuse_pipe), 0);
+  absl::Cleanup close_reuse_read = [&reuse_pipe]() { close(reuse_pipe[0]); };
+  sp.SetChannelAction(CHAN_STDIN, ACTION_CLOSE);
+  sp.SetChannelFD(CHAN_STDOUT, reuse_pipe[1]);
+  sp.SetChannelAction(CHAN_STDERR, ACTION_CLOSE);
+  ASSERT_TRUE(sp.Start()) << sp.error_text();
+  ASSERT_TRUE(sp.Wait());
+  EXPECT_EQ(sp.exit_status(), 0);
+}
+
 enum class FailWhen { NEVER, EARLY, LATE };
 
 enum class FailHow {
