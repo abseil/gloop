@@ -1509,9 +1509,7 @@ void Writer<raw_type>::EncodeLexicons() {
   }
 
   if (best_width_lex_[profile] < 0) {
-    lexicon_index_for_value_.rehash(values_lex_nonlast);
-    // absl::flat_hash_map::rehash() takes the desired number of elements,
-    // not the desired number of buckets.
+    lexicon_index_for_value_.reserve(values_lex_nonlast);
   } else {
     // The last lexicon includes all repeated values that aren't in
     // other lexicons, and includes all nonrepeated values that are too
@@ -1531,9 +1529,7 @@ void Writer<raw_type>::EncodeLexicons() {
                         values_nonrepeated_of_width_ + (width_max_ + 1),
                         values_repeated_ - values_lex_nonlast);
     CHECK_LE(values_lex_last, kint64one << best_width_main_[profile]);
-    lexicon_index_for_value_.rehash(values_lex_nonlast + values_lex_last);
-    // absl::flat_hash_map::rehash() takes the desired number of elements,
-    // not the desired number of buckets.
+    lexicon_index_for_value_.reserve(values_lex_nonlast + values_lex_last);
 
     // Copy the repeated values into a to-be-sorted array.
 
