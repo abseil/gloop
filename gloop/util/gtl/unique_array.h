@@ -412,7 +412,17 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI
     const char* count_ptr = reinterpret_cast<const char*>(ptr) - sizeof(size_t);
 #endif
     size_t element_count;
+    // Use __builtin_memcpy inside ABSL_ATTRIBUTE_NO_SANITIZE_ADDRESS when
+    // available so ASan does not intercept the read from the poisoned cookie.
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_memcpy)
+    __builtin_memcpy(&element_count, count_ptr, sizeof(element_count));
+#else
     std::memcpy(&element_count, count_ptr, sizeof(element_count));
+#endif
+#else
+    std::memcpy(&element_count, count_ptr, sizeof(element_count));
+#endif
     return element_count;
   }
 

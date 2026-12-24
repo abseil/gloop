@@ -27,6 +27,7 @@
 #include <numeric>
 #include <optional>
 #include <sstream>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -312,6 +313,17 @@ TEST(UniqueArrayTest, CtorFromUniquePtrFailsWithBadSizeNonTrivialOveraligned) {
       UniqueArray<OveralignedNonTrivial> buffer(std::move(ptr), kArraySize + 1),
       "");
 #endif
+}
+
+TEST(UniqueArrayTest, WrapNonTriviallyDestructibleArrayUnderAsan) {
+  UniqueArray<std::string> buffer(std::make_unique<std::string[]>(3), 3);
+  buffer[0] = "alpha";
+  buffer[1] = "beta";
+  buffer[2] = "gamma";
+  EXPECT_THAT(buffer, SizeIs(3));
+  EXPECT_EQ(buffer[0], "alpha");
+  EXPECT_EQ(buffer[1], "beta");
+  EXPECT_EQ(buffer[2], "gamma");
 }
 
 TEST(UniqueArrayTest,
