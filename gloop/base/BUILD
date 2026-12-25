@@ -2565,6 +2565,7 @@ cc_library(
         "//gloop/base/internal:effective_user_id",
         "//gloop/perftools/tracing",
         "@abseil-cpp//absl/base",
+        "@abseil-cpp//absl/numeric:bits",
     ],
 )
 
@@ -2598,9 +2599,11 @@ cc_test(
         "//gloop/perftools/tracing:trace_source_location",
         "//gloop/thread",
         "//gloop/thread:thread_options",
+        "//gloop/thread/fiber",
         "//gloop/util/functional:from_callback",
         "//gloop/util/functional:to_callback",
         "//gloop/util/refcount:blocking_refcount",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:bind_front",
         "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/log",
@@ -2609,6 +2612,7 @@ cc_test(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_matchers",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/types:source_location",
         "@google_benchmark//:benchmark",

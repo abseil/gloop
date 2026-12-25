@@ -20,6 +20,7 @@
 
 #include "gloop/base/tracer.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -31,6 +32,7 @@
 #include "absl/base/call_once.h"
 #include "absl/base/internal/raw_logging.h"
 #include "absl/flags/flag.h"
+#include "absl/numeric/bits.h"
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
@@ -63,6 +65,7 @@ class NoopTracer : public base::Tracer {
   // Create a NoopTracer. Hystorically, the global NoopTracer does 'not' have a
   // start time, and some tests assert this, so we keep this default behavior.
   explicit NoopTracer(bool start_tracer = false) {
+    DisableGlobalNotifications();
     if (start_tracer) {
       SetStartTimeNow();
     }
@@ -104,6 +107,55 @@ static absl::once_flag nooptracer_init;
 }  // namespace
 
 namespace base {
+
+namespace {
+
+constexpr uint64_t kNotificationSlotMask =
+    (uint64_t{1} << Tracer::kMaxNotifications) - 1;
+
+struct NotificationRegistry {
+  // Monotonically increasing index of the next free slot in
+  // [0, Tracer::kMaxNotifications). Never decremented in production so slot
+  // indices are never recycled (eliminating slot-reuse ABA).
+  std::atomic<int> next_slot{0};
+  // Bitmask of globally registered notifications in
+  // [0, Tracer::kMaxNotifications).
+  std::atomic<uint64_t> global_mask{0};
+  // Active TracerNotification pointers indexed by slot.
+  std::array<std::atomic<TracerNotification*>, Tracer::kMaxNotifications>
+      slots{};
+};
+
+ABSL_CONST_INIT NotificationRegistry g_notification_registry;
+
+}  // namespace
+
+TracerNotification::TracerNotification() {
+  int idx = g_notification_registry.next_slot.load(std::memory_order_relaxed);
+  while (idx < static_cast<int>(Tracer::kMaxNotifications)) {
+    if (g_notification_registry.next_slot.compare_exchange_weak(
+            idx, idx + 1, std::memory_order_acq_rel,
+            std::memory_order_relaxed)) {
+      g_notification_registry.slots[idx].store(this, std::memory_order_release);
+      slot_index_ = idx;
+      return;
+    }
+  }
+  slot_index_ = kInvalidSlot;
+}
+
+TracerNotification::~TracerNotification() {
+  if (slot_index_ == kInvalidSlot) {
+    return;
+  }
+  const uint64_t bit = uint64_t{1} << slot_index_;
+  g_notification_registry.global_mask.fetch_and(~bit,
+                                                std::memory_order_acq_rel);
+  g_notification_registry.slots[slot_index_].store(nullptr,
+                                                   std::memory_order_release);
+  // Intentionally do not reclaim `slot_index_` so slot indices are never
+  // recycled in production.
+}
 
 std::atomic<Tracer*> Tracer::noop_tracer_instance_{nullptr};
 
@@ -159,13 +211,73 @@ std::unique_ptr<Tracer> Tracer::UnrefSlow() {
   // Disable causality aware trace events from tracer tear-down code.
   perftools::tracing::ScopedDisableTraceEvents scoped;
 
-  // Get the notification and unregister it so it doesn't get invoked again.
-  TracerNotification* notify =
-      notification_.exchange(nullptr, std::memory_order_acq_rel);
-  if (notify != nullptr && notify->TakeOwnershipBeforeDestroy(this)) {
-    // The receiver revived the Tracer. It now owns the Tracer, so the Tracer
-    // may be deleted at any moment. It is no longer safe to access this Tracer.
-    return nullptr;
+  // Pop pending per-Tracer notifications and mark global notifications as
+  // evaluated once for this Tracer.
+  uint64_t to_invoke = 0;
+  {
+    const uint64_t prev_mask = notification_mask_.exchange(
+        kGlobalNotificationsInvokedBit, std::memory_order_acq_rel);
+    to_invoke = prev_mask & kNotificationSlotMask;
+    if ((prev_mask & (kGlobalNotificationsInvokedBit |
+                      kDisableGlobalNotificationsBit)) == 0) {
+      to_invoke |=
+          g_notification_registry.global_mask.load(std::memory_order_acquire);
+    }
+  }
+
+  while (to_invoke != 0) {
+    // Hold a single guard reference across all notification callbacks (and any
+    // follow-up notifications registered while `ref_count_` remains 1) so an
+    // earlier callback handing WrappedTracer to another thread cannot delete
+    // `this` before remaining callbacks finish.
+    Ref(this);
+    while (true) {
+      while (to_invoke != 0) {
+        const int idx = absl::countr_zero(to_invoke);
+        to_invoke &= (to_invoke - 1);
+        TracerNotification* notify =
+            g_notification_registry.slots[idx].load(std::memory_order_acquire);
+        if (notify != nullptr) {
+          notify->TakeOwnershipBeforeDestroy(this);
+        }
+      }
+      // If a callback revived `this` and still holds a reference, stop
+      // draining so notifications registered for the revived lifetime wait
+      // until that owner releases its reference.
+      if (ref_count_.load(std::memory_order_acquire) > 1) {
+        break;
+      }
+      // Fast read-only check avoids a second atomic exchange when no new
+      // per-Tracer notifications were registered during callbacks.
+      if ((notification_mask_.load(std::memory_order_acquire) &
+           kNotificationSlotMask) == 0) {
+        break;
+      }
+      to_invoke = notification_mask_.exchange(kGlobalNotificationsInvokedBit,
+                                              std::memory_order_acq_rel) &
+                  kNotificationSlotMask;
+      if (to_invoke == 0) {
+        break;
+      }
+    }
+
+    tracker_.Unref(this);
+    if (ref_count_.fetch_sub(1, std::memory_order_acq_rel) - 1 > 0) {
+      // At least one receiver still owns a reference to the Tracer, so it may
+      // be deleted at any moment. It is no longer safe to access this Tracer.
+      return nullptr;
+    }
+
+    // Rare race: a reviver released its reference and registered another
+    // notification between our ref_count_ load and fetch_sub(1). Re-check
+    // before proceeding to OnRefCountZero().
+    if ((notification_mask_.load(std::memory_order_acquire) &
+         kNotificationSlotMask) == 0) {
+      break;
+    }
+    to_invoke = notification_mask_.exchange(kGlobalNotificationsInvokedBit,
+                                            std::memory_order_acq_rel) &
+                kNotificationSlotMask;
   }
 
   // This is the finish of a referenced Tracer's "ordinary" life span.
@@ -179,16 +291,51 @@ std::unique_ptr<Tracer> Tracer::UnrefSlow() {
 
 bool Tracer::NotifyBeforeDestroy(TracerNotification* new_notify,
                                  NotificationAccess) {
-  if (new_notify == nullptr || IsNoopSingleton()) return false;
-  TracerNotification* old_notify = nullptr;
-  // Only a single notification can be registered. Any subsequent attempts to
-  // override an existing notification will fail.
-  bool replaced = notification_.compare_exchange_strong(
-      old_notify, new_notify, std::memory_order_acq_rel,
-      std::memory_order_acquire);
-  // Return true (success) if a new notification was successfully registered OR
-  // if the existing and new notifications were the same anyways.
-  return replaced || old_notify == new_notify;
+  if (new_notify == nullptr || IsNoopSingleton()) {
+    return false;
+  }
+  const uint64_t bit = new_notify->slot_bit();
+  if (bit == 0) {
+    return false;
+  }
+  notification_mask_.fetch_or(bit, std::memory_order_acq_rel);
+  return true;
+}
+
+bool Tracer::RegisterGlobalNotification(TracerNotification* new_notify,
+                                        NotificationAccess) {
+  if (new_notify == nullptr) {
+    return false;
+  }
+  const uint64_t bit = new_notify->slot_bit();
+  if (bit == 0) {
+    return false;
+  }
+  g_notification_registry.global_mask.fetch_or(bit, std::memory_order_acq_rel);
+  return true;
+}
+
+void Tracer::UnregisterGlobalNotificationForTesting(TracerNotification* notify,
+                                                    NotificationAccess) {
+  if (notify == nullptr) {
+    return;
+  }
+  const uint64_t bit = notify->slot_bit();
+  if (bit == 0) {
+    return;
+  }
+  g_notification_registry.global_mask.fetch_and(~bit,
+                                                std::memory_order_acq_rel);
+}
+
+void Tracer::ResetNotificationsForTesting(NotificationAccess) {
+  int new_next =
+      g_notification_registry.next_slot.load(std::memory_order_acquire);
+  while (new_next > 0 && g_notification_registry.slots[new_next - 1].load(
+                             std::memory_order_acquire) == nullptr) {
+    --new_next;
+  }
+  g_notification_registry.next_slot.store(new_next, std::memory_order_release);
 }
 
 void Tracer::UpdateMask(uint32_t add, uint32_t remove) {
