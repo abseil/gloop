@@ -96,18 +96,24 @@ class MemBlock {
   }
 
   // Original pointer/size passed to constructor (before adjusts)
-  void* absl_nullable orig_data() { return orig_data_; }
-  const void* absl_nullable orig_data() const { return orig_data_; }
-  size_t orig_length() const { return orig_length_; }
+  void* absl_nullable orig_data() {
+    return extra_ != nullptr ? extra_->orig_data : data_;
+  }
+  const void* absl_nullable orig_data() const {
+    return extra_ != nullptr ? extra_->orig_data : data_;
+  }
+  size_t orig_length() const {
+    return extra_ != nullptr ? extra_->orig_length : length_;
+  }
   template <typename T = unsigned char,
             typename = std::enable_if_t<kIsNonConstByteType<T>>>
   absl::Span<T> orig_span() {
-    return absl::MakeSpan(static_cast<T*>(orig_data_), orig_length_);
+    return absl::MakeSpan(static_cast<T*>(orig_data()), orig_length());
   }
   template <typename T = const unsigned char,
             typename = std::enable_if_t<kIsConstByteType<T>>>
   absl::Span<T> orig_span() const {
-    return absl::MakeSpan(static_cast<T*>(orig_data_), orig_length_);
+    return absl::MakeSpan(static_cast<T*>(orig_data()), orig_length());
   }
 
   // Helper routines to reduce the extent of the visible block.  These
@@ -172,7 +178,9 @@ class MemBlock {
   // Return the size of the prefix of this block which is mlocked
   // in memory.  If the block is completely locked, this size will
   // be the same as "orig_length()".
-  size_t mlocked_length() const { return mlock_length_; }
+  size_t mlocked_length() const {
+    return extra_ != nullptr ? extra_->mlock_length : 0;
+  }
 
   // The return type for 'GetStats' below. As more fields are added, they
   // should be initialized here to a value that callers can interpret as
@@ -204,18 +212,19 @@ class MemBlock {
 
  protected:
   // For use by subclasses
-  MemBlock(void* absl_nullable data, size_t length) {
-    data_ = orig_data_ = data;
-    length_ = orig_length_ = length;
-    mlock_length_ = 0;
-  }
+  MemBlock(void* absl_nullable data, size_t length)
+      : data_(data), length_(length) {}
 
  private:
+  struct Extra {
+    void* orig_data;
+    size_t orig_length;
+    size_t mlock_length;  // How much of orig_data was mlocked
+  };
+
   void* data_;
   size_t length_;
-  void* orig_data_;
-  size_t orig_length_;
-  size_t mlock_length_;  // How much of orig_data_ was mlocked
+  std::unique_ptr<Extra> extra_;
 };
 
 // Data block is malloced at start, and freed at end
