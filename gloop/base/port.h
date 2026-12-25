@@ -38,6 +38,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
+
 // -----------------------------------------------------------------------------
 // MSVC Specific Requirements
 // -----------------------------------------------------------------------------
@@ -609,7 +613,7 @@ inline void UNALIGNED_STORE64(void* p, uint64_t v) {
 // aligned_malloc, aligned_free
 #if defined(__cplusplus)
 
-#if defined(COMPILER_MSVC)
+#if defined(_WIN32)
 inline void* aligned_malloc(size_t size, size_t minimum_alignment) {
   return _aligned_malloc(size, minimum_alignment);
 }

@@ -26,6 +26,8 @@
 
 #if !defined(_WIN32) && !defined(__wasi__)
 #include <unistd.h>
+#elif defined(_WIN32)
+#include <windows.h>
 #endif
 
 #include <string>
