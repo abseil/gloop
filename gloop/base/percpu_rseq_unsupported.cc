@@ -35,6 +35,8 @@
 #include "gloop/base/percpu.h"
 #include "gloop/base/percpu_types.h"
 #include "gloop/base/scoped_sigmask.h"
+#include "gloop/util/atomic_danger/atomic_danger.h"
+#include "tcmalloc/internal/linux_syscall_support.h"
 
 namespace base {
 namespace subtle {
@@ -74,7 +76,9 @@ static void EnsureSlowModeInitialized() {
 // Implementation of unaccelerated (no RSEQ) per-cpu operations
 // ----------------------------------------------------------------------------
 
-FetchAddResult AtomicFetchAddSlow(Handle percpu_data, int64_t delta) {
+// Lock-based slow paths, out of line so the rseq paths below need no frame.
+ABSL_ATTRIBUTE_NOINLINE static FetchAddResult AtomicFetchAddLocked(
+    Handle percpu_data, int64_t delta) {
   ScopedSigmask mask;
   EnsureSlowModeInitialized();
   FetchAddResult r;
@@ -88,10 +92,9 @@ FetchAddResult AtomicFetchAddSlow(Handle percpu_data, int64_t delta) {
   return r;
 }
 
-int CompareAndSwapCheckSlow(int target_cpu, std::atomic<int64_t>* p,
-                            int64_t old_val, int64_t new_val,
-                            std::atomic<int64_t>* check_ptr,
-                            int64_t check_val) {
+ABSL_ATTRIBUTE_NOINLINE static int CompareAndSwapCheckLocked(
+    int target_cpu, std::atomic<int64_t>* p, int64_t old_val, int64_t new_val,
+    std::atomic<int64_t>* check_ptr, int64_t check_val) {
   ScopedSigmask mask;
   EnsureSlowModeInitialized();
   int ret, cpu;
@@ -113,6 +116,39 @@ int CompareAndSwapCheckSlow(int target_cpu, std::atomic<int64_t>* p,
   return ret;
 }
 
+FetchAddResult AtomicFetchAddSlow(Handle percpu_data, int64_t delta) {
+#if PERCPU_USE_RSEQ
+  // Same restartable sequence as AtomicFetchAddUnsafe(), on glibc's area.
+  if (volatile kernel_rseq* const rseq_abi = percpu_internal::LibcRseqAbi()) {
+    return RseqFunction_PerCpuAtomicFetchAdd(rseq_abi, percpu_data, delta);
+  }
+#endif  // PERCPU_USE_RSEQ
+  return AtomicFetchAddLocked(percpu_data, delta);
+}
+
+int CompareAndSwapCheckSlow(int target_cpu, std::atomic<int64_t>* p,
+                            int64_t old_val, int64_t new_val,
+                            std::atomic<int64_t>* check_ptr,
+                            int64_t check_val) {
+#if PERCPU_USE_RSEQ
+  // Same restartable sequences as CompareAndSwap[Check]Unsafe(), on glibc's
+  // area.
+  if (volatile kernel_rseq* const rseq_abi = percpu_internal::LibcRseqAbi()) {
+    TSANMemoryBarrierOn(p);
+    if (check_ptr == nullptr) {
+      return RseqFunction_PerCpuCmpxchg64(rseq_abi, target_cpu,
+                                          atomic_danger::CastToIntegral(p),
+                                          old_val, new_val);
+    }
+    return RseqFunction_PerCpuCmpxchgCheck64(
+        rseq_abi, target_cpu, atomic_danger::CastToIntegral(p), old_val,
+        new_val, atomic_danger::CastToIntegral(check_ptr), check_val);
+  }
+#endif  // PERCPU_USE_RSEQ
+  return CompareAndSwapCheckLocked(target_cpu, p, old_val, new_val, check_ptr,
+                                   check_val);
+}
+
 // ----------------------------------------------------------------------------
 // Slow fence operations
 // ----------------------------------------------------------------------------
@@ -132,6 +168,15 @@ namespace percpu_internal {
 void FenceFallback() {
   CompilerBarrier();
 
+#if PERCPU_USE_RSEQ
+  // Per-CPU operations are restartable sequences on glibc's registered rseq
+  // area: fence them like FenceUnsafe() does.
+  if (UsingLibcRseq()) {
+    UpstreamRseqFenceCpu(-1);
+    return;
+  }
+#endif  // PERCPU_USE_RSEQ
+
   // If we're not using RSEQ, percpu operations are just under
   // various spinlocks.  Take all of them at least once (on each
   // CPU) to make sure we aren't racing with any such operation.
@@ -143,6 +188,14 @@ void FenceFallback() {
 }
 
 void FenceCpuFallback(int cpu) {
+#if PERCPU_USE_RSEQ
+  // As in FenceFallback(), but like FenceCpuUnsafe().
+  if (UsingLibcRseq()) {
+    UpstreamRseqFenceCpu(cpu);
+    return;
+  }
+#endif  // PERCPU_USE_RSEQ
+
   ScopedSigmask mask;
   FenceTakeSpinlocks(cpu);
 }

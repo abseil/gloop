@@ -778,6 +778,22 @@ cc_test(
 )
 
 cc_test(
+    name = "percpu_libc_rseq_test",
+    srcs = ["percpu_libc_rseq_test.cc"],
+    linkstatic = 1,
+    deps = [
+        ":percpu",
+        "//gloop/thread:thread_control",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+        "@google_benchmark//:benchmark",
+        "@googletest//:gtest",
+        "@tcmalloc//tcmalloc/internal:linux_syscall_support",
+    ],
+)
+
+cc_test(
     name = "percpu_compat_test",
     srcs = ["percpu_compat_test.cc"],
     deps = [
