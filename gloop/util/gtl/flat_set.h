@@ -269,18 +269,21 @@ class flat_set : public internal_flat::FlatContainersMaybeExportData<
 
   template <typename K = key_type>
   constexpr const_iterator lower_bound(const key_arg<K>& v) const {
-    return std::lower_bound(rep().begin(), rep().end(), v, key_comp());
+    return internal_flat::lower_bound(rep().begin(), rep().end(), v,
+                                      key_comp());
   }
 
   template <typename K = key_type>
   constexpr const_iterator upper_bound(const key_arg<K>& v) const {
-    return std::upper_bound(rep().begin(), rep().end(), v, key_comp());
+    return internal_flat::upper_bound(rep().begin(), rep().end(), v,
+                                      key_comp());
   }
 
   template <typename K = key_type>
   constexpr std::pair<const_iterator, const_iterator> equal_range(
       const key_arg<K>& v) const {
-    return std::equal_range(rep().begin(), rep().end(), v, key_comp());
+    return internal_flat::equal_range(rep().begin(), rep().end(), v,
+                                      key_comp());
   }
 
   // capacity-related extensions from std::vector interface:

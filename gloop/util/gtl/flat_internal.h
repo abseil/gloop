@@ -292,20 +292,72 @@ size_t container_erase_if(Rep* rep, Predicate pred) {
   }
 }
 
+// Unwraps non-pointer contiguous iterators (such as libc++ __bounded_iter) to
+// raw pointers for binary-search algorithms that are already bounds-safe on any
+// valid [begin, end) range, avoiding per-step iterator bounds-check overhead.
+template <typename Iterator>
+inline constexpr bool kShouldUnwrapContiguousIter =
+#if defined(__cpp_lib_concepts) && __cpp_lib_concepts >= 202002L
+    std::contiguous_iterator<Iterator> && !std::is_pointer_v<Iterator>;
+#else
+    false;
+#endif
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator lower_bound(Iterator begin, Iterator end, const V& v,
+                               Cmp cmp) {
+  if constexpr (kShouldUnwrapContiguousIter<Iterator>) {
+    auto raw_begin = std::to_address(begin);
+    auto raw_end = std::to_address(end);
+    auto raw_it = std::lower_bound(raw_begin, raw_end, v, cmp);
+    return begin + (raw_it - raw_begin);
+  } else {
+    return std::lower_bound(begin, end, v, cmp);
+  }
+}
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr Iterator upper_bound(Iterator begin, Iterator end, const V& v,
+                               Cmp cmp) {
+  if constexpr (kShouldUnwrapContiguousIter<Iterator>) {
+    auto raw_begin = std::to_address(begin);
+    auto raw_end = std::to_address(end);
+    auto raw_it = std::upper_bound(raw_begin, raw_end, v, cmp);
+    return begin + (raw_it - raw_begin);
+  } else {
+    return std::upper_bound(begin, end, v, cmp);
+  }
+}
+
+template <typename Iterator, typename V, typename Cmp>
+constexpr std::pair<Iterator, Iterator> equal_range(Iterator begin,
+                                                    Iterator end, const V& v,
+                                                    Cmp cmp) {
+  if constexpr (kShouldUnwrapContiguousIter<Iterator>) {
+    auto raw_begin = std::to_address(begin);
+    auto raw_end = std::to_address(end);
+    auto raw_rng = std::equal_range(raw_begin, raw_end, v, cmp);
+    return {begin + (raw_rng.first - raw_begin),
+            begin + (raw_rng.second - raw_begin)};
+  } else {
+    return std::equal_range(begin, end, v, cmp);
+  }
+}
+
 // Implementation of insert() variants. Note: since these methods are heavily
 // templated, we keep their names different to avoid any ambiguity.
 
 template <typename Rep, typename V, typename Cmp>
 typename Rep::iterator multi_insert(Rep* rep, V&& v, Cmp cmp) {
-  return container_emplace(rep,
-                           std::upper_bound(rep->begin(), rep->end(), v, cmp),
-                           std::forward<V>(v));
+  return container_emplace(
+      rep, internal_flat::upper_bound(rep->begin(), rep->end(), v, cmp),
+      std::forward<V>(v));
 }
 
 template <OnKeyCollision policy = OnKeyCollision::kKeepOldValue, typename Rep,
           typename V, typename Cmp>
 std::pair<typename Rep::iterator, bool> insert(Rep* rep, V&& v, Cmp cmp) {
-  auto it = std::lower_bound(rep->begin(), rep->end(), v, cmp);
+  auto it = internal_flat::lower_bound(rep->begin(), rep->end(), v, cmp);
   if ((it == rep->end()) || (cmp(v, *it))) {
     return {container_emplace(rep, it, std::forward<V>(v)), true};
   } else {
@@ -353,10 +405,10 @@ typename Rep::iterator multi_insert_hint(Rep* rep,
                                          V&& v, Cmp cmp) {
   if (hint != rep->end() && cmp(*hint, v)) {
     // Hint points below an actual location of `v`. Insert at lower bound.
-    hint = std::lower_bound(rep->begin(), rep->end(), v, cmp);
+    hint = internal_flat::lower_bound(rep->begin(), rep->end(), v, cmp);
   } else if (hint != rep->begin() && cmp(v, *(hint - 1))) {
     // Hint points above an actual location of `v`. Insert at upper bound.
-    hint = std::upper_bound(rep->begin(), rep->end(), v, cmp);
+    hint = internal_flat::upper_bound(rep->begin(), rep->end(), v, cmp);
   }
   // Either hint is already perfect, or we have just adjusted it as needed.
   return container_emplace(rep, hint, std::forward<V>(v));
@@ -529,7 +581,7 @@ typename Rep::size_type erase(Rep* rep,
 template <typename Iterator, typename V, typename Cmp>
 constexpr Iterator ordered_find(Iterator begin, Iterator end, const V& v,
                                 Cmp cmp) {
-  auto it = std::lower_bound(begin, end, v, cmp);
+  auto it = internal_flat::lower_bound(begin, end, v, cmp);
   if (it == end) return it;
   if (cmp(v, *it)) return end;
   return it;

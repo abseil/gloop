@@ -1403,6 +1403,37 @@ void BM_ContainsConstexprLarge(::benchmark::State& state) {
 }
 BENCHMARK(BM_ContainsConstexprLarge);
 
+#if GTEST_HAS_DEATH_TEST && \
+    defined(_LIBCPP_ABI_BOUNDED_ITERATORS_IN_VECTOR) && !defined(NDEBUG)
+TEST(FlatSetTest, LookupReturnedIteratorsRemainBounded) {
+  gtl::flat_set<int> set = {1, 2, 3};
+  EXPECT_DEATH(
+      {
+        auto it = set.find(1);
+        --it;
+      },
+      "");
+  EXPECT_DEATH(
+      {
+        auto it = set.lower_bound(1);
+        --it;
+      },
+      "");
+  EXPECT_DEATH(
+      {
+        auto it = set.upper_bound(3);
+        ++it;
+      },
+      "");
+  EXPECT_DEATH(
+      {
+        auto range = set.equal_range(3);
+        ++range.second;
+      },
+      "");
+}
+#endif
+
 // TODO: Need a benchmark showing that insert with hint is actually
 // faster than the regular one.
 

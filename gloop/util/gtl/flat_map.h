@@ -373,8 +373,19 @@ class flat_map : public internal_flat::FlatContainersMaybeExportData<
   // map operations:
   template <typename K = key_type>
   constexpr iterator find(const key_arg<K>& k) {
-    return internal_flat::ordered_find(keys_begin(), keys_end(), k, key_comp())
-        .base();
+    if constexpr (internal_flat::kShouldUnwrapContiguousIter<iterator>) {
+      auto raw_begin = std::to_address(begin());
+      auto raw_end = std::to_address(end());
+      auto raw_it = internal_flat::ordered_find(make_iterator_first(raw_begin),
+                                                make_iterator_first(raw_end), k,
+                                                key_comp())
+                        .base();
+      return begin() + (raw_it - raw_begin);
+    } else {
+      return internal_flat::ordered_find(keys_begin(), keys_end(), k,
+                                         key_comp())
+          .base();
+    }
   }
   template <typename K = key_type>
   constexpr const_iterator find(const key_arg<K>& k) const {
@@ -398,7 +409,17 @@ class flat_map : public internal_flat::FlatContainersMaybeExportData<
   }
   template <typename K = key_type>
   constexpr iterator lower_bound(const key_arg<K>& k) {
-    return std::lower_bound(keys_begin(), keys_end(), k, key_comp()).base();
+    if constexpr (internal_flat::kShouldUnwrapContiguousIter<iterator>) {
+      auto raw_begin = std::to_address(begin());
+      auto raw_end = std::to_address(end());
+      auto raw_it =
+          std::lower_bound(make_iterator_first(raw_begin),
+                           make_iterator_first(raw_end), k, key_comp())
+              .base();
+      return begin() + (raw_it - raw_begin);
+    } else {
+      return std::lower_bound(keys_begin(), keys_end(), k, key_comp()).base();
+    }
   }
 
   template <typename K = key_type>
@@ -407,7 +428,17 @@ class flat_map : public internal_flat::FlatContainersMaybeExportData<
   }
   template <typename K = key_type>
   constexpr iterator upper_bound(const key_arg<K>& k) {
-    return std::upper_bound(keys_begin(), keys_end(), k, key_comp()).base();
+    if constexpr (internal_flat::kShouldUnwrapContiguousIter<iterator>) {
+      auto raw_begin = std::to_address(begin());
+      auto raw_end = std::to_address(end());
+      auto raw_it =
+          std::upper_bound(make_iterator_first(raw_begin),
+                           make_iterator_first(raw_end), k, key_comp())
+              .base();
+      return begin() + (raw_it - raw_begin);
+    } else {
+      return std::upper_bound(keys_begin(), keys_end(), k, key_comp()).base();
+    }
   }
 
   template <typename K = key_type>
