@@ -64,6 +64,7 @@ using util_os_core::CpuSetCountCpus;
 using util_os_core::CpuSetInsert;
 using util_os_core::CpuSetMakeEmpty;
 using util_os_core::CpuSetRemove;
+using util_os_core::CpuSetToHexString;
 using util_os_core::HexStringToCpuSet;
 
 using ::testing::_;

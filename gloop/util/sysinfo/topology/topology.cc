@@ -419,14 +419,36 @@ void SysTopologyGenerator::UpdateCacheInfoForSnc(
     LOG(ERROR) << "Couldn't find node level info.";
     return;
   }
-  // Check if SNC2/3 is enabled
-  int num_nodes_with_cpu = absl::c_count_if(
-      node_level->children,
-      [&](const auto& node) { return CpuSetCountCpus(node.second) != 0; });
-  // TODO: Note that this applies to SNC2/3 only. It is not a
-  // compatible approach for other types of sub-numa configuration such as SNC4,
-  // and not for sub-subsequent platforms with sub-numa support.
-  if (num_nodes_with_cpu != 4 && num_nodes_with_cpu != 6) {
+  // Count CPU-bearing physical packages, online-CPU-bearing NUMA nodes, and
+  // existing L3 cache domains.
+  cpu_set_t online_cpus = CpuSetMakeEmpty();
+  std::set<SysTopology::Id> packages_with_cpu;
+  std::set<cpu_set_t, CpuSetLessThan> l3_caches;
+  for (const SysTopology::CPUInfo& cpu : ti->cpus) {
+    CpuSetInsert(cpu.id, &online_cpus);
+    if (auto it = cpu.parent.find("package"); it != cpu.parent.end()) {
+      packages_with_cpu.insert(it->second);
+    }
+    if (auto it = cpu.siblings.find("l3cache"); it != cpu.siblings.end()) {
+      l3_caches.insert(it->second);
+    }
+  }
+  const int num_packages_with_cpu = packages_with_cpu.size();
+  const int num_nodes_with_cpu =
+      absl::c_count_if(node_level->children, [&](const auto& node) {
+        cpu_set_t node_online_cpus;
+        CpuSetAnd(&node_online_cpus, &node.second, &online_cpus);
+        return CpuSetCountCpus(&node_online_cpus) != 0;
+      });
+  const int num_l3_caches = l3_caches.size();
+  // SNC splits each package into multiple CPU-bearing NUMA nodes that share a
+  // single package-wide L3 in sysfs (e.g., 2 nodes on 1-socket SNC2, 4 on
+  // 2-socket SNC2 or 1-socket SNC4, 6 on 2-socket SNC3). Skip non-SNC
+  // topologies (<= 1 CPU-bearing node per package) and chiplet topologies that
+  // already expose at least one L3 domain per node.
+  if (num_packages_with_cpu == 0 ||
+      num_nodes_with_cpu <= num_packages_with_cpu || num_l3_caches == 0 ||
+      num_l3_caches >= num_nodes_with_cpu) {
     return;
   }
   // For each cpu, find its corresponding numa node
