@@ -157,8 +157,6 @@ bool HuffmanCode::TryToBuild(Symbol* sym, int N, int max_length) {
     for (Symbol* s = b; s != nullptr; s = s->next_) {
       s->length_++;
       if (s->length_ > max_length) {
-        // printf("%3d: length exceeds %d\n", s->id_, max_length);
-
         return false;
       }
     }
