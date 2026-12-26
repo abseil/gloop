@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/log/log.h"
@@ -98,7 +99,7 @@ class CrcParallelTest : public ::testing::Test {
       crc->Extend(&crc_lo[i], &crc_hi[i], data_[i].data(), 5);
     }
     for (int i = 0; i < num_chunks; i++) {
-      absl::string_view rem(data_[i].data() + 5);
+      absl::string_view rem = std::string_view(data_[i]).substr(5);
       crc->Extend(&crc_lo[i], &crc_hi[i], rem.data(), rem.size());
     }
 
@@ -129,13 +130,14 @@ class CrcParallelTest : public ::testing::Test {
         crc->Extend(&lo, &hi, data_[i].data(), data_[i].length());
       } else {
         bytes[i] = data_[i].length() + num_zeroes;
-        absl::string_view half = absl::string_view(data_[i].data(), 5 + 2 * i);
+        absl::string_view half =
+            std::string_view(data_[i]).substr(0, 5 + 2 * i);
         crc->Extend(&crc_lo[i], &crc_hi[i], half.data(), half.size());
         crc->Extend(&lo, &hi, half.data(), half.size());
         crc->ExtendByZeroes(&crc_lo[i], &crc_hi[i], num_zeroes);
         crc->ExtendByZeroes(&lo, &hi, num_zeroes);
 
-        absl::string_view rem(data_[i].data() + (5 + 2 * i));
+        absl::string_view rem = std::string_view(data_[i]).substr(5 + 2 * i);
         crc->Extend(&lo, &hi, rem.data(), rem.size());
         crc->Extend(&crc_lo[i], &crc_hi[i], rem.data(), rem.size());
       }
