@@ -45,6 +45,7 @@
 #include <numeric>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -641,8 +642,7 @@ TEST(Hash, BasicStats) {
             << max_hash32;
   std::string url("http://www.google.com/");
   LOG(INFO) << " sample hash with seed 19: " << url << " -> " << std::hex
-            << Hash32StringWithSeed(absl::string_view(url.data(), url.size()),
-                                    19);
+            << Hash32StringWithSeed(std::string_view(url), 19);
 
   max_hash64 = 0;
   min_hash64 = ~max_hash64;

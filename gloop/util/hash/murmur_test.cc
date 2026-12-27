@@ -28,6 +28,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "absl/log/log.h"
 #include "absl/numeric/int128.h"
@@ -151,12 +152,11 @@ TEST(MurmurCat, CompatibilityWithMurmurHash) {
   for (int i = 0; i < 1000; ++i) {
     std::string data(i + 1, 0);
     InitializeRandomString(data.size(), &data[0], &rnd);
-    uint64_t expected =
-        util_hash::MurmurHash64(absl::string_view(data.data(), data.size()));
+    uint64_t expected = util_hash::MurmurHash64(std::string_view(data));
 
     MurmurCat cat;
     cat.Init(uint64_t{0}, data.size());
-    cat.Append(absl::string_view(data.data(), data.size()));
+    cat.Append(std::string_view(data));
     EXPECT_EQ(expected, cat.GetHash());
   }
 }
@@ -185,15 +185,13 @@ TEST(MurmurCat, CompatibilityWithMurmurHashSplit2) {
   for (int i = 0; i < 1000; ++i) {
     std::string data(i + 9, 0);
     InitializeRandomString(data.size(), &data[0], &rnd);
-    uint64_t expected =
-        util_hash::MurmurHash64(absl::string_view(data.data(), data.size()));
+    uint64_t expected = util_hash::MurmurHash64(std::string_view(data));
 
     MurmurCat split_cat;
     split_cat.Init(uint64_t{0}, data.size());
     int split = 1 + (i % (data.size() - 2));
-    split_cat.Append(absl::string_view(data.data(), split));
-    split_cat.Append(
-        absl::string_view(data.data() + split, data.size() - split));
+    split_cat.Append(std::string_view(data).substr(0, split));
+    split_cat.Append(std::string_view(data).substr(split));
     EXPECT_EQ(expected, split_cat.GetHash());
   }
 }
@@ -203,17 +201,15 @@ TEST(MurmurCat, CompatibilityWithMurmurHashSplit3) {
   for (int i = 0; i < 1000; ++i) {
     std::string data(i + 9, 0);
     InitializeRandomString(data.size(), &data[0], &rnd);
-    uint64_t expected =
-        util_hash::MurmurHash64(absl::string_view(data.data(), data.size()));
+    uint64_t expected = util_hash::MurmurHash64(std::string_view(data));
 
     MurmurCat triple_cat;
     triple_cat.Init(uint64_t{0}, data.size());
     int split0 = i & 7;
     int split1 = 8 + (i % (data.size() - 2));
-    triple_cat.Append(absl::string_view(data.data(), split0));
-    triple_cat.Append(absl::string_view(data.data() + split0, split1 - split0));
-    triple_cat.Append(
-        absl::string_view(data.data() + split1, data.size() - split1));
+    triple_cat.Append(std::string_view(data).substr(0, split0));
+    triple_cat.Append(std::string_view(data).substr(split0, split1 - split0));
+    triple_cat.Append(std::string_view(data).substr(split1));
     EXPECT_EQ(expected, triple_cat.GetHash());
   }
 }

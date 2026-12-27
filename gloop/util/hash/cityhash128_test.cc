@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <ios>
 #include <string>
+#include <string_view>
 
 #include "absl/base/casts.h"
 #include "absl/log/log.h"
@@ -133,13 +134,13 @@ TEST(CityHash128Test, Unchanging1) {
   std::string s;
   absl::uint128 h(0);
   for (int i = 0; i < kIters; i++) {
-    h ^= CityHash128(absl::string_view(s.data(), s.size()));
+    h ^= CityHash128(std::string_view(s));
     s.push_back(Remix(&h));
-    h = CityHash128WithSeed(absl::string_view(s.data(), i), h);
+    h = CityHash128WithSeed(std::string_view(s).substr(0, i), h);
     s.push_back(Remix(&h));
-    h = CityHash128WithSeed(absl::string_view(s.data(), s.size()), h);
+    h = CityHash128WithSeed(std::string_view(s), h);
     s.push_back(Remix(&h));
-    h ^= CityHash128(absl::string_view(s.data(), i));
+    h ^= CityHash128(std::string_view(s).substr(0, i));
     s.push_back(Remix(&h));
     uint32_t x0 = static_cast<uint8_t>(s[s.size() - 1]);
     uint32_t x1 = static_cast<uint8_t>(s[s.size() - 2]);

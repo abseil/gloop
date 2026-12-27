@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <ios>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "absl/base/casts.h"
@@ -124,13 +125,13 @@ TEST_F(Fingerprint2011Test, Unchanging1) {
   std::string s;
   uint64_t h = 0;
   for (int i = 0; i < kIters; i++) {
-    h ^= Fingerprint2011(absl::string_view(s.data(), i));
+    h ^= Fingerprint2011(std::string_view(s).substr(0, i));
     s.push_back(Remix(&h));
-    h ^= Fingerprint2011(absl::string_view(s.data(), i * i % s.size()));
+    h ^= Fingerprint2011(std::string_view(s).substr(0, i * i % s.size()));
     s.push_back(Remix(&h));
-    h ^= Fingerprint2011(absl::string_view(s.data(), i * i * i % s.size()));
+    h ^= Fingerprint2011(std::string_view(s).substr(0, i * i * i % s.size()));
     s.push_back(Remix(&h));
-    h ^= Fingerprint2011(absl::string_view(s.data(), s.size()));
+    h ^= Fingerprint2011(std::string_view(s));
     s.push_back(Remix(&h));
     uint32_t x0 = static_cast<uint8_t>(s[s.size() - 1]);
     uint32_t x1 = static_cast<uint8_t>(s[s.size() - 2]);
