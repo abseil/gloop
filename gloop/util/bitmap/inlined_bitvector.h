@@ -211,6 +211,7 @@ class InlinedBitVector {
  private:
   template <size_t OtherN>
   friend class InlinedBitVector;
+  friend class InlinedBitVectorTestPeer;
 
   // N must be positive
   static_assert(NBITS > 0, "inlined_bitvector_with_negative_size");
@@ -251,11 +252,12 @@ class InlinedBitVector {
     return lg_cap | (static_cast<uint64_t>(nbits) << 8);
   }
 
-  // Return log2 of the smallest capacity needed to store num_words words.
+  // Returns ceil(log2(num_words)). Only called when switching to heap storage
+  // (num_words > kInlineWords >= 2), so the result is >= 2 and never collides
+  // with lg_cap == 0, which means inline storage.
   static size_t capacity_lg(size_t num_words) {
-    // Return at least one to avoid ambiguity with inlined storage
-    // that is indicated by lg_cap==0.
-    return absl::bit_width(num_words | 1);
+    DCHECK_GT(num_words, size_t{2});
+    return absl::bit_width(std::max(num_words, size_t{2}) - 1);
   }
 
   // Number of words that store the current contents of this vector.

@@ -34,6 +34,16 @@
 #include "gtest/gtest.h"
 
 namespace util::bitmap {
+
+class InlinedBitVectorTestPeer {
+ public:
+  template <size_t NBITS>
+  static size_t CapacityWords(const InlinedBitVector<NBITS>& bv) {
+    return bv.external() ? (size_t{1} << bv.lg_capacity_words())
+                         : InlinedBitVector<NBITS>::kInlineWords;
+  }
+};
+
 namespace {
 typedef InlinedBitVector<64> BitVecWithDifferingInlineBits;
 
@@ -776,6 +786,27 @@ TEST(BitVecHashTest, ImplementsHashCorrectly) {
     }
   }
   EXPECT_TRUE(absl::VerifyTypeImplementsAbslHashCorrectly(values));
+}
+
+// This test checks that exact power-of-two does not over-allocate (a bugfix),
+// but this is not a part of the class's contract and subject to change.
+TEST(BitVecCapacityTest, ConstructorRoundsHeapCapacityUpToPowerOfTwoWords) {
+  EXPECT_EQ(InlinedBitVectorTestPeer::CapacityWords(InlinedBitVector<64>(128)),
+            4);
+  EXPECT_EQ(InlinedBitVectorTestPeer::CapacityWords(InlinedBitVector<64>(129)),
+            8);
+}
+
+TEST(BitVecCapacityTest, ResizeRoundsHeapCapacityUpToPowerOfTwoWords) {
+  InlinedBitVector<64> bv;
+  // Inline -> heap.
+  bv.resize(100);
+  EXPECT_EQ(InlinedBitVectorTestPeer::CapacityWords(bv), 4);
+  // Heap -> heap.
+  bv.resize(256);
+  EXPECT_EQ(InlinedBitVectorTestPeer::CapacityWords(bv), 8);
+  bv.resize(257);
+  EXPECT_EQ(InlinedBitVectorTestPeer::CapacityWords(bv), 16);
 }
 
 static void BM_VectorInit(benchmark::State& state) {
