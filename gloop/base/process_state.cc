@@ -127,9 +127,9 @@ ABSL_FLAG(bool, test_indicate_sighandler_done, false,
 #endif
 
 template <typename... Args>
-static int SpanPrintF(absl::Span<char> output,
-                      const absl::FormatSpec<Args...>& format,
-                      const Args&... args) {
+static int LocalSpanPrintF(absl::Span<char> output,
+                           const absl::FormatSpec<Args...>& format,
+                           const Args&... args) {
   if (output.empty()) return 0;
   // We trust absl::SNPrintF to be async-signal-safe and async-termination-safe.
   return absl::SNPrintF(output.data(), output.size(), format, args...);
@@ -145,7 +145,7 @@ static void SetKillSignalStatusMessage(int signo) {
   if (signo == SIGABRT) return;
 
   char signal_exit_message[64];
-  SpanPrintF(signal_exit_message, "Killed by signal %d!", signo);
+  LocalSpanPrintF(signal_exit_message, "Killed by signal %d!", signo);
 }
 
 /***** Callbacks to run on failure *****/
@@ -369,7 +369,7 @@ extern "C" void InvokeDebugger(const char* invoker_name) {
     return;
   }
   char cmd[1024] = "\0";
-  SpanPrintF(cmd, "%s -p %%p -- %%f", dbg);
+  LocalSpanPrintF(cmd, "%s -p %%p -- %%f", dbg);
   InvokeDebuggerWithCommand(invoker_name, cmd);
 }
 
@@ -392,8 +392,8 @@ void InvokeDebuggerWithCommand(const char* invoker_name,
     const char* shell = "/bin/sh";
     char expanded_debugger_command[1024];
     char pid_buf[10];
-    SpanPrintF(pid_buf, "%d", pid);
-    SpanPrintF(expanded_debugger_command, "%s", debugger_command);
+    LocalSpanPrintF(pid_buf, "%d", pid);
+    LocalSpanPrintF(expanded_debugger_command, "%s", debugger_command);
     if (ExpandTokens(expanded_debugger_command, pid_buf, invoker_name)) {
       ABSL_RAW_LOG(INFO, "Invoking %s -c '%s'", shell,
                    expanded_debugger_command);
@@ -603,20 +603,20 @@ static void FormatSignalDescription(int signo, const void* uc,
   const SiField field = ClassifyActiveSiField(signo, si);
 
   if (field == SiField::kPid) {
-    SpanPrintF(signal_sender, ", si_code=%d, from PID %d", si.si_code,
-               si.si_pid);
+    LocalSpanPrintF(signal_sender, ", si_code=%d, from PID %d", si.si_code,
+                    si.si_pid);
     return;
   }
 
   if (IsGeneralProtectionFault(signo, si)) {
     // This very likely means that we've hit a general protection fault,
     // and not a page fault. See b/27134779 for details.
-    SpanPrintF(signal_desc, ", si_code=%d, see <link>", si.si_code);
+    LocalSpanPrintF(signal_desc, ", si_code=%d, see <link>", si.si_code);
     return;
   }
 
   if (field == SiField::kNone) {
-    SpanPrintF(signal_desc, ", si_code=%d", si.si_code);
+    LocalSpanPrintF(signal_desc, ", si_code=%d", si.si_code);
     return;
   }
 
@@ -625,8 +625,8 @@ static void FormatSignalDescription(int signo, const void* uc,
 
 #if defined(SEGV_PKUERR)
   if (signo == SIGSEGV && si.si_code == SEGV_PKUERR) {
-    SpanPrintF(signal_desc, " (@%p), pkey=%d, see <link>", si.si_addr,
-               si.si_pkey);
+    LocalSpanPrintF(signal_desc, " (@%p), pkey=%d, see <link>", si.si_addr,
+                    si.si_pkey);
     return;
   }
 #endif  // SEGV_PKUERR
@@ -638,10 +638,10 @@ static void FormatSignalDescription(int signo, const void* uc,
     // -fsanitize-trap= mode.
     if (base::AddressIsReadable(pc) && base::AddressIsReadable(pc + 3) &&
         pc[0] == 0x67 && pc[1] == 0x0f && pc[2] == 0xb9 && pc[3] == 0x40) {
-      SpanPrintF(signal_desc,
-                 " (UD1"
-                 "@%p), see <link>\n",
-                 pc);
+      LocalSpanPrintF(signal_desc,
+                      " (UD1"
+                      "@%p), see <link>\n",
+                      pc);
       return;
     }
   }
@@ -657,18 +657,18 @@ static void FormatSignalDescription(int signo, const void* uc,
       // Clang ubsan generates brk #(ubsan_type | 'U'<<8) in
       // -fsanitize-trap= mode.
       if ((insn & 0xffe0001f) == 0xd4200000 && ((insn >> 13) & 255) == 'U') {
-        SpanPrintF(signal_desc,
-                   " (TRAP"
-                   "@ %p), see <link>\n",
-                   pc);
+        LocalSpanPrintF(signal_desc,
+                        " (TRAP"
+                        "@ %p), see <link>\n",
+                        pc);
         return;
       }
     }
   }
 #endif
 
-  SpanPrintF(signal_desc, " (@%p), si_code=%d, see <link>", si.si_addr,
-             si.si_code);
+  LocalSpanPrintF(signal_desc, " (@%p), si_code=%d, see <link>", si.si_addr,
+                  si.si_code);
 }
 
 static void FormatSignalMessage(absl::Span<char> buf, int signo, const void* uc,
@@ -678,13 +678,13 @@ static void FormatSignalMessage(absl::Span<char> buf, int signo, const void* uc,
   char signal_sender[32] = {0};
 
   if (cpu != -1) {
-    SpanPrintF(on_cpu, " on cpu %d", cpu);
+    LocalSpanPrintF(on_cpu, " on cpu %d", cpu);
   }
   FormatSignalDescription(signo, uc, *si, signal_desc, signal_sender);
 
-  SpanPrintF(buf, "*** %s%s received by PID %d (TID %d)%s%s; %s***\n",
-             SigName(signo), signal_desc, getpid(), GetTID(), on_cpu,
-             signal_sender, dump_trace ? "stack trace: " : "");
+  LocalSpanPrintF(buf, "*** %s%s received by PID %d (TID %d)%s%s; %s***\n",
+                  SigName(signo), signal_desc, getpid(), GetTID(), on_cpu,
+                  signal_sender, dump_trace ? "stack trace: " : "");
 }
 
 namespace base {
@@ -845,7 +845,7 @@ static void LoopingSignalHandler(int signo, siginfo_t* si, void* uc) {
   sigprocmask(SIG_SETMASK, &prev_sigset, nullptr);
 
   while (true) {
-    SpanPrintF(buf, "%s", "Sleeping for you to attach to me.\n");
+    LocalSpanPrintF(buf, "%s", "Sleeping for you to attach to me.\n");
     (void)write(STDERR_FILENO, buf, strlen(buf));
 
     poll(nullptr, 0, std::numeric_limits<int32_t>::max());
@@ -951,7 +951,7 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
 
   // If SP is mis-aligned, re-align it.
   if ((usp & (sizeof(sp) - 1)) != 0) {
-    SpanPrintF(buf, "WARNING: mis-aligned stack: %p\n", sp);
+    LocalSpanPrintF(buf, "WARNING: mis-aligned stack: %p\n", sp);
     (*writerfn)(buf, writerfn_arg);
     usp &= ~(sizeof(usp) - 1);  // Round down.
     sp = reinterpret_cast<void**>(usp);
@@ -980,10 +980,10 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
   (*writerfn)("--- Stack contents: ---\n", writerfn_arg);
   // Note: stack_high is the last readable word
   // (i.e. 1 word below actual end of stack).
-  SpanPrintF(buf, "  --- Stack boundaries: [%p, %p) --- (%zuKiB)\n",
-             reinterpret_cast<void*>(stack_low),
-             reinterpret_cast<void*>(stack_high + sizeof(sp)),
-             (stack_high + sizeof(sp) - stack_low) / 1024);
+  LocalSpanPrintF(buf, "  --- Stack boundaries: [%p, %p) --- (%zuKiB)\n",
+                  reinterpret_cast<void*>(stack_low),
+                  reinterpret_cast<void*>(stack_high + sizeof(sp)),
+                  (stack_high + sizeof(sp) - stack_low) / 1024);
   (*writerfn)(buf, writerfn_arg);
 
   // The JVM likes to install its own guard pages on some threads. If it has,
@@ -998,7 +998,7 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
   // end of the last readable page.
   {
     if (!base::AddressIsReadable(reinterpret_cast<void*>(sp))) {
-      SpanPrintF(buf, "WARNING: stack unreadable: %p\n", sp);
+      LocalSpanPrintF(buf, "WARNING: stack unreadable: %p\n", sp);
       (*writerfn)(buf, writerfn_arg);
       return;
     }
@@ -1022,8 +1022,8 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
   bool reached_end_of_stack = false;
   for (; content_words > 0 && !reached_end_of_stack;
        content_words -= words_per_line, sp += words_per_line) {
-    int n = SpanPrintF(buf, "  0x%0*" PRIxPTR ":", width,
-                       reinterpret_cast<intptr_t>(sp));
+    int n = LocalSpanPrintF(buf, "  0x%0*" PRIxPTR ":", width,
+                            reinterpret_cast<intptr_t>(sp));
     for (int j = 0; j < std::min(words_per_line, content_words); ++j) {
       if (reinterpret_cast<size_t>(sp + j) < stack_low ||
           stack_high < reinterpret_cast<size_t>(sp + j)) {
@@ -1031,10 +1031,10 @@ static void DumpStackContents(StackDumpMode mode, void* uc, int signo,
         reached_end_of_stack = true;
         break;
       }
-      n += SpanPrintF(absl::MakeSpan(buf).subspan(n), " 0x%0*" PRIxPTR, width,
-                      reinterpret_cast<intptr_t>(sp[j]));
+      n += LocalSpanPrintF(absl::MakeSpan(buf).subspan(n), " 0x%0*" PRIxPTR,
+                           width, reinterpret_cast<intptr_t>(sp[j]));
     }
-    SpanPrintF(absl::MakeSpan(buf).subspan(n), "\n");
+    LocalSpanPrintF(absl::MakeSpan(buf).subspan(n), "\n");
     (*writerfn)(buf, writerfn_arg);
   }
 #endif  // !PORTABLE_BASE
