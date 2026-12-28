@@ -235,6 +235,8 @@ class small_map {
   // Move assignment: destroys entries in this map and moves the contents
   // of 'src'. Upon return, the value of 'src' is valid, but unspecified.
   small_map& operator=(small_map&& src) noexcept {  // NOLINT(build/c++11)
+    if (&src == this) return *this;
+
     // This is not optimal. If src and dest are both using the small
     // array, we could skip the teardown and reconstruct.
     Destroy();
@@ -330,15 +332,17 @@ class small_map {
       }
     }
 
-    bool operator==(const iterator& other) const {
-      if (array_iter_ != nullptr) {
-        return array_iter_ == other.array_iter_;
+    friend bool operator==(const iterator& a, const iterator& b) {
+      if (a.array_iter_ != nullptr) {
+        return a.array_iter_ == b.array_iter_;
       } else {
-        return other.array_iter_ == nullptr && hash_iter_ == other.hash_iter_;
+        return b.array_iter_ == nullptr && a.hash_iter_ == b.hash_iter_;
       }
     }
 
-    bool operator!=(const iterator& other) const { return !(*this == other); }
+    friend bool operator!=(const iterator& a, const iterator& b) {
+      return !(a == b);
+    }
 
    private:
     friend class small_map;
@@ -410,16 +414,16 @@ class small_map {
       }
     }
 
-    bool operator==(const const_iterator& other) const {
-      if (array_iter_ != nullptr) {
-        return array_iter_ == other.array_iter_;
+    friend bool operator==(const const_iterator& a, const const_iterator& b) {
+      if (a.array_iter_ != nullptr) {
+        return a.array_iter_ == b.array_iter_;
       } else {
-        return other.array_iter_ == nullptr && hash_iter_ == other.hash_iter_;
+        return b.array_iter_ == nullptr && a.hash_iter_ == b.hash_iter_;
       }
     }
 
-    bool operator!=(const const_iterator& other) const {
-      return !(*this == other);
+    friend bool operator!=(const const_iterator& a, const const_iterator& b) {
+      return !(a == b);
     }
 
    private:
@@ -597,20 +601,22 @@ class small_map {
   }
 
   node_type extract(const const_iterator& it) {
-    return extract(static_cast<iterator>(it));
-  }
-
-  node_type extract(const iterator& it) {
     if (size_ >= 0) {
-      node_type ret({std::move(it->first), std::move(it->second)});
-      erase(it);
+      int index = static_cast<int>(it.array_iter_ - array_);
+      node_type ret(
+          {std::move(array_[index]->first), std::move(array_[index]->second)});
+      ArrayErase(index);
       return ret;
     }
     auto node = map()->extract(it.hash_iter_);
     return node_type({std::move(node.key()), std::move(node.mapped())});
   }
 
+  node_type extract(const iterator& it) { return extract(const_iterator(it)); }
+
   void swap(small_map& that) noexcept {
+    if (this == &that) return;
+
     using std::swap;
     if (using_full_map() && that.using_full_map()) {
       swap(*map_, *that.map_);
@@ -631,6 +637,7 @@ class small_map {
 
       full_map.functor_(&inlined.map_);
       *inlined.map_ = std::move(*scratch);
+      scratch.Destroy();
 
       swap(full_map.size_, inlined.size_);
       swap(full_map.functor_, inlined.functor_);
@@ -865,24 +872,6 @@ class small_map {
     ManualConstructor<NormalMap> map_;
   };
 };
-
-// Teach the compiler how to compare const iterators to non-const iterators.
-template <typename NormalMap, int kArraySize, typename EqualKey,
-          typename Functor>
-bool operator==(const typename small_map<NormalMap, kArraySize, EqualKey,
-                                         Functor>::iterator& a,
-                const typename small_map<NormalMap, kArraySize, EqualKey,
-                                         Functor>::const_iterator& b) {
-  return const_iterator(a) == b;
-}
-template <typename NormalMap, int kArraySize, typename EqualKey,
-          typename Functor>
-bool operator!=(const typename small_map<NormalMap, kArraySize, EqualKey,
-                                         Functor>::iterator& a,
-                const typename small_map<NormalMap, kArraySize, EqualKey,
-                                         Functor>::const_iterator& b) {
-  return const_iterator(a) != b;
-}
 
 }  // namespace gtl
 

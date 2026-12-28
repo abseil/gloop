@@ -136,6 +136,58 @@ TEST(SmallMap, PostFixIteratorIncrement) {
   }
 }
 
+TEST(SmallMap, IteratorConstIteratorComparison) {
+  using Map = small_map<absl::flat_hash_map<int, int>, 2>;
+  Map m;
+  m[0] = 10;
+  m[1] = 20;
+  ASSERT_FALSE(m.using_full_map());
+
+  const Map& cm = m;
+  Map::iterator it = m.begin();
+  Map::const_iterator cit = cm.begin();
+  Map::iterator end = m.end();
+  Map::const_iterator cend = cm.end();
+
+  EXPECT_TRUE(it == cit);
+  EXPECT_FALSE(it != cit);
+  EXPECT_TRUE(cit == it);
+  EXPECT_FALSE(cit != it);
+
+  EXPECT_FALSE(it == cend);
+  EXPECT_TRUE(it != cend);
+  EXPECT_FALSE(cend == it);
+  EXPECT_TRUE(cend != it);
+
+  EXPECT_TRUE(end == cend);
+  EXPECT_FALSE(end != cend);
+  EXPECT_TRUE(cend == end);
+  EXPECT_FALSE(cend != end);
+
+  m[2] = 30;
+  ASSERT_TRUE(m.using_full_map());
+
+  it = m.begin();
+  cit = cm.begin();
+  end = m.end();
+  cend = cm.end();
+
+  EXPECT_TRUE(it == cit);
+  EXPECT_FALSE(it != cit);
+  EXPECT_TRUE(cit == it);
+  EXPECT_FALSE(cit != it);
+
+  EXPECT_FALSE(it == cend);
+  EXPECT_TRUE(it != cend);
+  EXPECT_FALSE(cend == it);
+  EXPECT_TRUE(cend != it);
+
+  EXPECT_TRUE(end == cend);
+  EXPECT_FALSE(end != cend);
+  EXPECT_TRUE(cend == end);
+  EXPECT_FALSE(cend != end);
+}
+
 // Based on the General testcase.
 TEST(SmallMap, CopyConstructor) {
   small_map<std::unordered_map<int, int>> src;
@@ -356,6 +408,88 @@ TEST(SmallMap, SwapLargeString) {
   EXPECT_EQ(m2, b1);
 }
 
+struct DestructorCountingMap : absl::flat_hash_map<int, int> {
+  static int live_instances;
+
+  DestructorCountingMap() { ++live_instances; }
+  DestructorCountingMap(const DestructorCountingMap&) = delete;
+  DestructorCountingMap(DestructorCountingMap&&) = delete;
+  DestructorCountingMap& operator=(const DestructorCountingMap&) = default;
+  DestructorCountingMap& operator=(DestructorCountingMap&&) = default;
+  ~DestructorCountingMap() { --live_instances; }
+};
+
+int DestructorCountingMap::live_instances = 0;
+
+TEST(SmallMap, SwapDestroysTemporaryMap) {
+  DestructorCountingMap::live_instances = 0;
+  using Map = small_map<DestructorCountingMap, 2>;
+  {
+    Map big;
+    big[0] = 10;
+    big[1] = 20;
+    big[2] = 30;
+    ASSERT_TRUE(big.using_full_map());
+    EXPECT_EQ(DestructorCountingMap::live_instances, 1);
+
+    Map small;
+    small[99] = 990;
+    ASSERT_FALSE(small.using_full_map());
+
+    big.swap(small);
+    EXPECT_FALSE(big.using_full_map());
+    EXPECT_TRUE(small.using_full_map());
+    EXPECT_THAT(big, UnorderedElementsAre(Pair(99, 990)));
+    EXPECT_THAT(small,
+                UnorderedElementsAre(Pair(0, 10), Pair(1, 20), Pair(2, 30)));
+    EXPECT_EQ(DestructorCountingMap::live_instances, 1);
+
+    big.swap(small);
+    EXPECT_TRUE(big.using_full_map());
+    EXPECT_FALSE(small.using_full_map());
+    EXPECT_THAT(big,
+                UnorderedElementsAre(Pair(0, 10), Pair(1, 20), Pair(2, 30)));
+    EXPECT_THAT(small, UnorderedElementsAre(Pair(99, 990)));
+    EXPECT_EQ(DestructorCountingMap::live_instances, 1);
+  }
+  EXPECT_EQ(DestructorCountingMap::live_instances, 0);
+}
+
+TEST(SmallMap, SelfSwap) {
+  constexpr absl::string_view kLongPrefix =
+      "1234567890123456789012345678901234567890";
+  using Map = small_map<absl::flat_hash_map<std::string, std::string>, 2>;
+
+  Map empty_map;
+  empty_map.swap(empty_map);
+  EXPECT_TRUE(empty_map.empty());
+  EXPECT_FALSE(empty_map.using_full_map());
+
+  Map inline_map;
+  inline_map[StrCat(kLongPrefix, "k1")] = StrCat(kLongPrefix, "v1");
+  inline_map[StrCat(kLongPrefix, "k2")] = StrCat(kLongPrefix, "v2");
+  ASSERT_FALSE(inline_map.using_full_map());
+  inline_map.swap(inline_map);
+  EXPECT_FALSE(inline_map.using_full_map());
+  EXPECT_THAT(inline_map,
+              UnorderedElementsAre(
+                  Pair(StrCat(kLongPrefix, "k1"), StrCat(kLongPrefix, "v1")),
+                  Pair(StrCat(kLongPrefix, "k2"), StrCat(kLongPrefix, "v2"))));
+
+  Map full_map;
+  full_map[StrCat(kLongPrefix, "k1")] = StrCat(kLongPrefix, "v1");
+  full_map[StrCat(kLongPrefix, "k2")] = StrCat(kLongPrefix, "v2");
+  full_map[StrCat(kLongPrefix, "k3")] = StrCat(kLongPrefix, "v3");
+  ASSERT_TRUE(full_map.using_full_map());
+  full_map.swap(full_map);
+  EXPECT_TRUE(full_map.using_full_map());
+  EXPECT_THAT(full_map,
+              UnorderedElementsAre(
+                  Pair(StrCat(kLongPrefix, "k1"), StrCat(kLongPrefix, "v1")),
+                  Pair(StrCat(kLongPrefix, "k2"), StrCat(kLongPrefix, "v2")),
+                  Pair(StrCat(kLongPrefix, "k3"), StrCat(kLongPrefix, "v3"))));
+}
+
 MATCHER_P(MoveOnlyValue, value,
           std::string("is a MoveOnly object with value member equal to ") +
               testing::PrintToString(value)) {
@@ -448,6 +582,44 @@ TEST(SmallMap, MovesToBigMap) {
                        Pair(0, MoveOnlyValue(10)), Pair(1, MoveOnlyValue(11)),
                        Pair(2, MoveOnlyValue(12)), Pair(3, MoveOnlyValue(13)),
                        Pair(4, MoveOnlyValue(14))));
+}
+
+TEST(SmallMap, SelfMoveAssignment) {
+  constexpr absl::string_view kLongPrefix =
+      "1234567890123456789012345678901234567890";
+  using Map = small_map<absl::flat_hash_map<std::string, std::string>, 2>;
+
+  Map empty_map;
+  Map& empty_alias = empty_map;
+  empty_map = std::move(empty_alias);
+  EXPECT_TRUE(empty_map.empty());
+  EXPECT_FALSE(empty_map.using_full_map());
+
+  Map inline_map;
+  inline_map[StrCat(kLongPrefix, "k1")] = StrCat(kLongPrefix, "v1");
+  inline_map[StrCat(kLongPrefix, "k2")] = StrCat(kLongPrefix, "v2");
+  ASSERT_FALSE(inline_map.using_full_map());
+  Map& inline_alias = inline_map;
+  inline_map = std::move(inline_alias);
+  EXPECT_FALSE(inline_map.using_full_map());
+  EXPECT_THAT(inline_map,
+              UnorderedElementsAre(
+                  Pair(StrCat(kLongPrefix, "k1"), StrCat(kLongPrefix, "v1")),
+                  Pair(StrCat(kLongPrefix, "k2"), StrCat(kLongPrefix, "v2"))));
+
+  Map full_map;
+  full_map[StrCat(kLongPrefix, "k1")] = StrCat(kLongPrefix, "v1");
+  full_map[StrCat(kLongPrefix, "k2")] = StrCat(kLongPrefix, "v2");
+  full_map[StrCat(kLongPrefix, "k3")] = StrCat(kLongPrefix, "v3");
+  ASSERT_TRUE(full_map.using_full_map());
+  Map& full_alias = full_map;
+  full_map = std::move(full_alias);
+  EXPECT_TRUE(full_map.using_full_map());
+  EXPECT_THAT(full_map,
+              UnorderedElementsAre(
+                  Pair(StrCat(kLongPrefix, "k1"), StrCat(kLongPrefix, "v1")),
+                  Pair(StrCat(kLongPrefix, "k2"), StrCat(kLongPrefix, "v2")),
+                  Pair(StrCat(kLongPrefix, "k3"), StrCat(kLongPrefix, "v3"))));
 }
 
 template <class inner>
@@ -765,6 +937,64 @@ TEST(SmallMap, MoveOnlyExtractCompiles) {
 
   EXPECT_FALSE(m.extract("tuesday").empty());
   EXPECT_TRUE(m.extract("it is wednesday").empty());
+}
+
+TEST(SmallMap, ExtractConstIterator) {
+  {
+    using Map = small_map<std::unordered_map<std::string, int>, 2>;
+    Map m;
+    m["monday"] = 1;
+    m["tuesday"] = 2;
+    ASSERT_FALSE(m.using_full_map());
+
+    const Map& cm = m;
+    Map::const_iterator cit = cm.find("monday");
+    ASSERT_NE(cit, cm.end());
+    auto node = m.extract(cit);
+    ASSERT_FALSE(node.empty());
+    EXPECT_EQ(node.key(), "monday");
+    EXPECT_EQ(node.mapped(), 1);
+    EXPECT_THAT(m, UnorderedElementsAre(Pair("tuesday", 2)));
+
+    m["wednesday"] = 3;
+    m["thursday"] = 4;
+    ASSERT_TRUE(m.using_full_map());
+
+    cit = cm.find("wednesday");
+    ASSERT_NE(cit, cm.end());
+    auto full_node = m.extract(cit);
+    ASSERT_FALSE(full_node.empty());
+    EXPECT_EQ(full_node.key(), "wednesday");
+    EXPECT_EQ(full_node.mapped(), 3);
+    EXPECT_THAT(m,
+                UnorderedElementsAre(Pair("tuesday", 2), Pair("thursday", 4)));
+  }
+  {
+    using Map =
+        small_map<absl::flat_hash_map<std::string, std::unique_ptr<int>>, 2>;
+    Map m;
+    m["a"] = std::make_unique<int>(1);
+    m["b"] = std::make_unique<int>(2);
+    ASSERT_FALSE(m.using_full_map());
+
+    const Map& cm = m;
+    auto node = m.extract(cm.find("a"));
+    ASSERT_FALSE(node.empty());
+    EXPECT_EQ(node.key(), "a");
+    EXPECT_THAT(node.mapped(), Pointee(Eq(1)));
+    EXPECT_THAT(m, UnorderedElementsAre(Pair("b", Pointee(Eq(2)))));
+
+    m["c"] = std::make_unique<int>(3);
+    m["d"] = std::make_unique<int>(4);
+    ASSERT_TRUE(m.using_full_map());
+
+    auto full_node = m.extract(cm.find("c"));
+    ASSERT_FALSE(full_node.empty());
+    EXPECT_EQ(full_node.key(), "c");
+    EXPECT_THAT(full_node.mapped(), Pointee(Eq(3)));
+    EXPECT_THAT(m, UnorderedElementsAre(Pair("b", Pointee(Eq(2))),
+                                        Pair("d", Pointee(Eq(4)))));
+  }
 }
 
 TEST(SmallMap, Erase) {
