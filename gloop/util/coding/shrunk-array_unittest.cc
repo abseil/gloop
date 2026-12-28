@@ -23,14 +23,20 @@
 #include <stdlib.h>
 
 #include <cstdint>
+#include <limits>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "absl/log/check.h"
+#include "absl/status/status.h"
+#include "absl/status/status_matchers.h"
 #include "absl/types/span.h"
 #include "benchmark/benchmark.h"
 #include "gloop/thread/thread.h"
 #include "gloop/thread/thread_options.h"
 #include "gloop/util/endian/endian.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 // GenericReader: This is a pure interface for adapter classes.  We want to
@@ -159,12 +165,79 @@ class ShrunkArrayTest : public testing::TestWithParam<bool> {
     reader_->Bind(shrunk_array_, decode_key_);
   }
 
+  absl::Status ValidateCurrent(const void* shrunk_array, size_t num_words,
+                               const uint64_t decode_key[2],
+                               std::optional<size_t> raw_size = std::nullopt) {
+    if (!unaligned_little_endian_) {
+      return ShrunkArray::Validate(
+          absl::MakeConstSpan(reinterpret_cast<const uint64_t*>(shrunk_array),
+                              num_words),
+          absl::MakeConstSpan(decode_key, 2), raw_size);
+    }
+    // Misalign the key buffer by 1 byte to exercise unaligned reads.
+    char key_buf[2 * sizeof(uint64_t) + 1];
+    LittleEndian::Store64(key_buf + 1, decode_key[0]);
+    LittleEndian::Store64(key_buf + 1 + sizeof(uint64_t), decode_key[1]);
+    return ShrunkArray::ValidateUnalignedLittleEndian(
+        absl::MakeConstSpan(reinterpret_cast<const char*>(shrunk_array),
+                            num_words * sizeof(uint64_t)),
+        absl::MakeConstSpan(key_buf + 1, 2 * sizeof(uint64_t)), raw_size);
+  }
+
+  absl::Status Validate1Current(const void* shrunk_array, size_t num_words,
+                                uint64_t decode_key0,
+                                std::optional<size_t> raw_size = std::nullopt) {
+    if (!unaligned_little_endian_) {
+      const uint64_t key[1] = {decode_key0};
+      return ShrunkArray::Validate1(
+          absl::MakeConstSpan(reinterpret_cast<const uint64_t*>(shrunk_array),
+                              num_words),
+          key, raw_size);
+    }
+    char key_buf[sizeof(uint64_t) + 1];
+    LittleEndian::Store64(key_buf + 1, decode_key0);
+    return ShrunkArray::ValidateUnalignedLittleEndian1(
+        absl::MakeConstSpan(reinterpret_cast<const char*>(shrunk_array),
+                            num_words * sizeof(uint64_t)),
+        absl::MakeConstSpan(key_buf + 1, sizeof(uint64_t)), raw_size);
+  }
+
+  absl::Status ValidateVec(absl::Span<const uint64_t> vec,
+                           const uint64_t decode_key[2],
+                           std::optional<size_t> raw_size = std::nullopt) {
+    const void* arr = Copy(vec);
+    absl::Status status =
+        ValidateCurrent(arr, vec.size(), decode_key, raw_size);
+    Delete(arr);
+    return status;
+  }
+
+  absl::Status Validate1Vec(absl::Span<const uint64_t> vec,
+                            uint64_t decode_key0,
+                            std::optional<size_t> raw_size = std::nullopt) {
+    const void* arr = Copy(vec);
+    absl::Status status =
+        Validate1Current(arr, vec.size(), decode_key0, raw_size);
+    Delete(arr);
+    return status;
+  }
+
+  void BindVec(absl::Span<const uint64_t> vec, const uint64_t decode_key[2]) {
+    Delete(shrunk_array_);
+    shrunk_array_ = Copy(vec);
+    reader_->Bind(shrunk_array_, decode_key);
+  }
+
   // When verifying the shrunk array, we read it both backwards and
   // forwards to exercise both the serial and non-serial code paths.
 
   void ShrinkAndVerify(const uint64_t* in, int in_size, int out_size) {
     ShrunkArray::Write(in, in_size, 3, decode_key_, &shrunk_vector_);
     CopyAndBind(out_size);
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_),
+                absl_testing::IsOk());
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_, in_size),
+                absl_testing::IsOk());
     for (int i = -in_size + 1; i < in_size; ++i) {
       EXPECT_EQ(in[abs(i)], reader_->Get(abs(i))) << "i == " << i;
     }
@@ -173,6 +246,10 @@ class ShrunkArrayTest : public testing::TestWithParam<bool> {
   void ShrinkAndVerify(const uint32_t* in, int in_size, int out_size) {
     ShrunkArray::Write(in, in_size, 3, decode_key_, &shrunk_vector_);
     CopyAndBind(out_size);
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_),
+                absl_testing::IsOk());
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_, in_size),
+                absl_testing::IsOk());
     for (int i = -in_size + 1; i < in_size; ++i) {
       EXPECT_EQ(in[abs(i)], reader_->Get(abs(i))) << "i == " << i;
     }
@@ -181,6 +258,10 @@ class ShrunkArrayTest : public testing::TestWithParam<bool> {
   void ShrinkAndVerify(const uint16_t* in, int in_size, int out_size) {
     ShrunkArray::Write(in, in_size, 3, decode_key_, &shrunk_vector_);
     CopyAndBind(out_size);
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_),
+                absl_testing::IsOk());
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_, in_size),
+                absl_testing::IsOk());
     for (int i = -in_size + 1; i < in_size; ++i) {
       EXPECT_EQ(in[abs(i)], reader_->Get(abs(i))) << "i == " << i;
     }
@@ -189,6 +270,10 @@ class ShrunkArrayTest : public testing::TestWithParam<bool> {
   void ShrinkAndVerify(const uint8_t* in, int in_size, int out_size) {
     ShrunkArray::Write(in, in_size, 3, decode_key_, &shrunk_vector_);
     CopyAndBind(out_size);
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_),
+                absl_testing::IsOk());
+    EXPECT_THAT(ValidateCurrent(shrunk_array_, out_size, decode_key_, in_size),
+                absl_testing::IsOk());
     for (int i = -in_size + 1; i < in_size; ++i) {
       EXPECT_EQ(in[abs(i)], reader_->Get(abs(i))) << "i == " << i;
     }
@@ -839,6 +924,18 @@ TEST_P(ShrunkArrayTest, SharedVector) {
   EXPECT_EQ(out1_size + out2_size + 3, shrunk_vector_.size());
   Delete(shrunk_array_);
   shrunk_array_ = Copy(shrunk_vector_);
+  EXPECT_THAT(
+      ValidateCurrent(shrunk_array_, shrunk_vector_.size(), decode_key1),
+      absl_testing::IsOk());
+  EXPECT_THAT(ValidateCurrent(shrunk_array_, shrunk_vector_.size(), decode_key1,
+                              in1_size),
+              absl_testing::IsOk());
+  EXPECT_THAT(
+      ValidateCurrent(shrunk_array_, shrunk_vector_.size(), decode_key2),
+      absl_testing::IsOk());
+  EXPECT_THAT(ValidateCurrent(shrunk_array_, shrunk_vector_.size(), decode_key2,
+                              in2_size),
+              absl_testing::IsOk());
   reader_->Bind(shrunk_array_, decode_key1);
   for (int i = -in1_size + 1; i < in1_size; ++i) {
     EXPECT_EQ(in1[abs(i)], reader_->Get(abs(i))) << "i == " << i;
@@ -1107,6 +1204,523 @@ TEST_P(ShrunkArrayTest, InvalidKeys) {
     uint64_t bad_key[2] = {1ULL << 7, 0};
     EXPECT_DEATH_IF_SUPPORTED(reader_->Bind1(dummy_array, bad_key), "dk0 >> 7");
   }
+}
+
+TEST_P(ShrunkArrayTest, ValidateValidArraysAllComplexitiesAndSizes) {
+  // All-zero key and empty array.
+  const uint64_t zero_key[2] = {0, 0};
+  EXPECT_THAT(ValidateCurrent(nullptr, 0, zero_key), absl_testing::IsOk());
+  EXPECT_THAT(ValidateCurrent(nullptr, 0, zero_key, 0), absl_testing::IsOk());
+  EXPECT_THAT(ValidateCurrent(nullptr, 0, zero_key, 100), absl_testing::IsOk());
+  EXPECT_THAT(Validate1Current(nullptr, 0, 0), absl_testing::IsOk());
+  EXPECT_THAT(Validate1Current(nullptr, 0, 0, 100), absl_testing::IsOk());
+  reader_->Bind(nullptr, zero_key);
+  for (size_t i = 0; i < 10; ++i) {
+    EXPECT_EQ(reader_->Get(i), 0);
+    EXPECT_EQ(reader_->SharedGet(i), 0);
+  }
+
+  // All-zero array appended to a non-empty shared vector (offset_base ==
+  // total_bits, zero main bits).
+  {
+    std::vector<uint64_t> vec = {0x123456789ABCDEF0ULL};
+    const std::vector<uint32_t> zeros(16, 0);
+    uint64_t key[2];
+    ShrunkArray::Write(zeros.data(), zeros.size(), 3, key, &vec);
+    EXPECT_THAT(ValidateVec(vec, key), absl_testing::IsOk());
+    EXPECT_THAT(ValidateVec(vec, key, zeros.size()), absl_testing::IsOk());
+    BindVec(vec, key);
+    for (size_t i = 0; i < zeros.size(); ++i) {
+      EXPECT_EQ(reader_->SharedGet(i), 0);
+    }
+  }
+
+  // Two complexity-3 indexed+lexicon arrays sharing one shrunk_vector.
+  {
+    std::vector<uint32_t> raw1(300), raw2(300);
+    for (uint32_t i = 0; i < 300; ++i) {
+      if (i % 3 == 0) {
+        raw1[i] = 400000000u + (i % 4);
+        raw2[i] = 500000000u + (i % 4);
+      } else if (i % 3 == 1) {
+        raw1[i] = 100000u + i;
+        raw2[i] = 200000u + i;
+      } else {
+        raw1[i] = raw2[i] = i % 4;
+      }
+    }
+    std::vector<uint64_t> vec = {0xDEADBEEF12345678ULL};
+    uint64_t key1[2], key2[2];
+    ShrunkArray::Write(raw1.data(), raw1.size(), 3, key1, &vec);
+    vec.push_back(0xCAFEBABE87654321ULL);
+    ShrunkArray::Write(raw2.data(), raw2.size(), 3, key2, &vec);
+
+    auto has_lexicon = [](uint64_t dk1) {
+      return ((dk1 >> 7) & 0x7F) > 0 || ((dk1 >> 21) & 0x7F) > 0 ||
+             ((dk1 >> 35) & 0x7F) > 0 || ((dk1 >> 42) & 0x7F) > 0;
+    };
+    ASSERT_NE(key1[1] >> 63, 0);
+    ASSERT_NE(key2[1] >> 63, 0);
+    ASSERT_TRUE(has_lexicon(key1[1]));
+    ASSERT_TRUE(has_lexicon(key2[1]));
+
+    for (const auto& [raw, key] :
+         std::vector<std::pair<const std::vector<uint32_t>*, const uint64_t*>>{
+             {&raw1, key1}, {&raw2, key2}}) {
+      EXPECT_THAT(ValidateVec(vec, key), absl_testing::IsOk());
+      EXPECT_THAT(ValidateVec(vec, key, raw->size()), absl_testing::IsOk());
+      BindVec(vec, key);
+      for (size_t i = 0; i < raw->size(); ++i) {
+        EXPECT_EQ(reader_->SharedGet(i), (*raw)[i]);
+      }
+    }
+  }
+
+  // Complexities 1..3 across quarter and multi-block boundary sizes.
+  for (size_t n :
+       {0, 1, 2, 31, 32, 33, 63, 64, 65, 95, 96, 97, 127, 128, 129, 256, 300}) {
+    std::vector<uint32_t> raw(n);
+    for (size_t i = 0; i < n; ++i) {
+      if (i % 7 == 0) {
+        raw[i] = 1000000u + static_cast<uint32_t>(i);
+      } else if (i % 3 == 0) {
+        raw[i] = 42000u;
+      } else {
+        raw[i] = static_cast<uint32_t>(i % 5);
+      }
+    }
+    for (int complexity = 1; complexity <= 3; ++complexity) {
+      std::vector<uint64_t> vec;
+      uint64_t key[2];
+      ShrunkArray::Write(raw.data(), raw.size(), complexity, key, &vec);
+
+      EXPECT_THAT(ValidateVec(vec, key), absl_testing::IsOk())
+          << "n=" << n << " complexity=" << complexity;
+      EXPECT_THAT(ValidateVec(vec, key, n), absl_testing::IsOk())
+          << "n=" << n << " complexity=" << complexity;
+      if (n > 0) {
+        EXPECT_THAT(ValidateVec(vec, key, n / 2), absl_testing::IsOk());
+      }
+      if (complexity == 1) {
+        EXPECT_THAT(Validate1Vec(vec, key[0]), absl_testing::IsOk());
+        EXPECT_THAT(Validate1Vec(vec, key[0], n), absl_testing::IsOk());
+      }
+
+      BindVec(vec, key);
+      for (size_t i = 0; i < n; ++i) {
+        EXPECT_EQ(reader_->Get(i), raw[i]);
+        EXPECT_EQ(reader_->SharedGet(i), raw[i]);
+      }
+      for (size_t i = n; i > 0; --i) {
+        EXPECT_EQ(reader_->Get(i - 1), raw[i - 1]);
+      }
+    }
+  }
+}
+
+TEST_P(ShrunkArrayTest, ValidateRejectsMalformedDecodeKeys) {
+  const std::vector<uint64_t> buf(16, 0);
+  const uint64_t kIdx = 1ULL << 63;
+  const uint64_t kBase64 = 64ULL << 13;
+
+  struct KeyCase {
+    const char* name;
+    uint64_t dk0;
+    uint64_t dk1;
+  };
+  std::vector<KeyCase> cases = {
+      {"main width 3 > 64", 65, 0},
+      {"cumulative lexicon underflow", kBase64,
+       kIdx | (2ULL << 0) | (10ULL << 7) | (2ULL << 14) | (10ULL << 21)},
+      {"lexicon width 3 > 64", kBase64, 65ULL << 42},
+      {"unaligned index base offset", 1ULL << 13, kIdx},
+      {"wl4 non-zero when wl3 == 0", 0, 1ULL << 49},
+      {"wl5 non-zero when wl3 == 0", 0, 1ULL << 55},
+      {"wl6 non-zero when wl3 == 0", 1ULL << 7, 0},
+      {"reserved bit 61", 0, 1ULL << 61},
+      {"reserved bit 62", 0, 1ULL << 62},
+      {"reserved bits 61..62", 0, 3ULL << 61},
+      {"offset_lex3 < width_lex3", 5ULL << 13, 8ULL << 42},
+  };
+  for (int p = 0; p < 3; ++p) {
+    const int s = 14 * p;
+    cases.push_back({"profile wm > 64", kBase64, kIdx | (65ULL << s)});
+    cases.push_back({"profile wl > 64", kBase64, kIdx | (65ULL << (s + 7))});
+    cases.push_back({"indirect wm == 64", kBase64,
+                     kIdx | (64ULL << s) | (1ULL << (s + 7))});
+    cases.push_back({"lexicon size overflow", kBase64,
+                     kIdx | (63ULL << s) | (2ULL << (s + 7))});
+    cases.push_back({"lexicon offset underflow", kBase64,
+                     kIdx | (3ULL << s) | (9ULL << (s + 7))});
+    cases.push_back({"no-index profile wm", kBase64, 1ULL << s});
+    cases.push_back({"no-index profile wl", kBase64, 1ULL << (s + 7)});
+  }
+
+  for (const auto& tc : cases) {
+    const uint64_t bad_key[2] = {tc.dk0, tc.dk1};
+    EXPECT_THAT(ValidateVec(buf, bad_key),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument))
+        << tc.name;
+  }
+  EXPECT_THAT(Validate1Vec(buf, 65),
+              absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_THAT(Validate1Vec(buf, 1ULL << 7),
+              absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_P(ShrunkArrayTest, ValidateRejectsTruncatedAndCorruptedBuffers) {
+  // Base offset past end of buffer.
+  {
+    const uint64_t key_1bit[2] = {1ULL << 13, 0};
+    EXPECT_THAT(ValidateCurrent(nullptr, 0, key_1bit),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+    const uint64_t key_65bit[2] = {65ULL << 13, 0};
+    EXPECT_THAT(ValidateVec(std::vector<uint64_t>(1, 0), key_65bit),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+
+  // Non-indexed direct array (complexity 1): truncation and raw_size overflow.
+  {
+    const std::vector<uint32_t> raw = {10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+    std::vector<uint64_t> vec;
+    uint64_t key[2];
+    ShrunkArray::Write(raw.data(), raw.size(), 1, key, &vec);
+    ASSERT_GT(vec.size(), 1);
+    EXPECT_THAT(ValidateVec(vec, key, raw.size()), absl_testing::IsOk());
+    const auto truncated = absl::MakeConstSpan(vec).subspan(0, vec.size() - 1);
+    EXPECT_THAT(ValidateVec(truncated, key, raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(Validate1Vec(truncated, key[0], raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(ValidateVec(vec, key, std::numeric_limits<size_t>::max()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+
+  // Non-indexed lexicon-3 array (complexity 2): truncation, out-of-bounds
+  // index, 64-bit main width, tight sub-lexicon boundaries, and single-entry
+  // (width_main[3] == 0).
+  {
+    std::vector<uint64_t> raw;
+    for (int r = 0; r < 20; ++r) {
+      for (uint64_t v = 0; v < 5; ++v) raw.push_back(0x10000000000ULL + v);
+    }
+    std::vector<uint64_t> vec;
+    uint64_t key[2];
+    ShrunkArray::Write(raw.data(), raw.size(), 2, key, &vec);
+    ASSERT_EQ(key[1] >> 63, 0);
+    ASSERT_GT((key[1] >> 42) & 0x7F, 0);
+
+    EXPECT_THAT(ValidateVec(vec, key, raw.size()), absl_testing::IsOk());
+    EXPECT_THAT(ValidateVec(absl::MakeConstSpan(vec).subspan(0, vec.size() - 1),
+                            key, raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // Set all main bits to 1 so lexicon-3 index becomes 7 (>= 5).
+    std::vector<uint64_t> corrupted = vec;
+    const uint64_t base_bit = key[0] >> 13;
+    corrupted[base_bit >> 6] |= ~0ULL << (base_bit & 63);
+    for (size_t w = (base_bit >> 6) + 1; w < corrupted.size(); ++w) {
+      corrupted[w] = ~0ULL;
+    }
+    EXPECT_THAT(ValidateVec(corrupted, key, raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // width_main[3] == 64, width_lex[3..6] = (8,1,1,1), offset_lex[3] == 64:
+    // 5 full cycles (20) + rem 9 >= 8+1 -> max_lex3_entries == 22 (valid
+    // 0..21).
+    const uint64_t key64[2] = {64ULL | (64ULL << 13), 8ULL << 42};
+    std::vector<uint64_t> buf64 = {0x123456789ABCDEF0ULL, 21};
+    EXPECT_THAT(ValidateVec(buf64, key64, 1), absl_testing::IsOk());
+    BindVec(buf64, key64);
+    (void)reader_->SharedGet(0);
+    buf64[1] = 22;
+    EXPECT_THAT(ValidateVec(buf64, key64, 1),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // Tight lexicon-3 boundaries across remainders 0..3 with widths
+    // (w3=7, w4=5, w5=9, w6=11; cumulative 7, 12, 21, 32).
+    const std::pair<uint64_t, uint64_t> kLex3Boundaries[] = {
+        {32, 4}, {38, 4}, {39, 5}, {43, 5}, {44, 6},
+        {52, 6}, {53, 7}, {63, 7}, {64, 8},
+    };
+    auto set_4bit = [](std::vector<uint64_t>& v, uint64_t bit, uint64_t val) {
+      const size_t w = bit >> 6;
+      const int shift = static_cast<int>(bit & 63);
+      v[w] = (v[w] & ~(0xFULL << shift)) | (val << shift);
+      if (shift > 60) {
+        const int hi = shift - 60;
+        v[w + 1] = (v[w + 1] & ~((1ULL << hi) - 1)) | (val >> (4 - hi));
+      }
+    };
+    for (const auto& [offset_lex3, max_entries] : kLex3Boundaries) {
+      const uint64_t key_b[2] = {
+          4ULL | ((11ULL - 1) << 7) | (offset_lex3 << 13),
+          (7ULL << 42) | ((5ULL - 1) << 49) | ((9ULL - 1) << 55),
+      };
+      std::vector<uint64_t> buf = {0x0123456789ABCDEFULL, 0ULL};
+      set_4bit(buf, offset_lex3, max_entries - 1);
+      EXPECT_THAT(ValidateVec(buf, key_b, 1), absl_testing::IsOk())
+          << "offset_lex3=" << offset_lex3;
+      BindVec(buf, key_b);
+      (void)reader_->SharedGet(0);
+      set_4bit(buf, offset_lex3, max_entries);
+      EXPECT_THAT(ValidateVec(buf, key_b, 1),
+                  absl_testing::StatusIs(absl::StatusCode::kInvalidArgument))
+          << "offset_lex3=" << offset_lex3;
+    }
+
+    // Single-entry lexicon-3 (width_main[3] == 0, width_lex[3] == 16):
+    // non-indexed and indexed.
+    const uint64_t key_single[2] = {16ULL << 13, 16ULL << 42};
+    const std::vector<uint64_t> single_buf = {0x000000000000BEEFULL};
+    EXPECT_THAT(ValidateVec(single_buf, key_single, 0), absl_testing::IsOk());
+    EXPECT_THAT(ValidateVec(single_buf, key_single, 100), absl_testing::IsOk());
+    BindVec(single_buf, key_single);
+    EXPECT_EQ(reader_->SharedGet(0), 0xBEEFULL);
+    EXPECT_EQ(reader_->SharedGet(99), 0xBEEFULL);
+    const uint64_t key_too_small[2] = {15ULL << 13, 16ULL << 42};
+    EXPECT_THAT(ValidateVec(single_buf, key_too_small, 1),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    const uint64_t key_idx_single[2] = {64ULL << 13,
+                                        (16ULL << 42) | (1ULL << 63)};
+    const std::vector<uint64_t> idx_single_buf = {0xCAFE000000000000ULL, ~0ULL,
+                                                  0ULL, 0ULL};
+    EXPECT_THAT(ValidateVec(idx_single_buf, key_idx_single, 32),
+                absl_testing::IsOk());
+    BindVec(idx_single_buf, key_idx_single);
+    EXPECT_EQ(reader_->SharedGet(0), 0xCAFEULL);
+    EXPECT_EQ(reader_->SharedGet(31), 0xCAFEULL);
+  }
+
+  // Indexed array (complexity 3): truncation, descriptor corruption, and
+  // shifted offsets.
+  {
+    std::vector<uint32_t> raw(300);
+    for (uint32_t i = 0; i < 300; ++i) {
+      if (i % 8 == 0) {
+        raw[i] = 400000000u + (i % 10);
+      } else if (i % 4 == 0) {
+        raw[i] = 20000u + (i % 5);
+      } else {
+        raw[i] = 128u + (i % 3);
+      }
+    }
+    std::vector<uint64_t> vec;
+    uint64_t key[2];
+    ShrunkArray::Write(raw.data(), raw.size(), 3, key, &vec);
+    ASSERT_NE(key[1] >> 63, 0);
+
+    EXPECT_THAT(ValidateVec(vec, key), absl_testing::IsOk());
+    EXPECT_THAT(ValidateVec(vec, key, raw.size()), absl_testing::IsOk());
+    EXPECT_THAT(ValidateVec(vec, key, std::numeric_limits<size_t>::max()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(ValidateVec(absl::MakeConstSpan(vec).subspan(0, vec.size() - 1),
+                            key, raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // Truncating into the first block descriptor fails even without raw_size.
+    const size_t base_word = (key[0] >> 13) >> 6;
+    EXPECT_THAT(
+        ValidateVec(absl::MakeConstSpan(vec).subspan(0, base_word + 2), key),
+        absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // Block 0 offset_q1 underflows sum_q0 (fails with and without raw_size).
+    std::vector<uint64_t> bad = vec;
+    bad[base_word + 2] &= 0x1FFFULL;
+    EXPECT_THAT(ValidateVec(bad, key),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+    EXPECT_THAT(ValidateVec(bad, key, raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // Block 0 half_size mismatch.
+    bad = vec;
+    bad[base_word + 2] ^= 1ULL;
+    EXPECT_THAT(ValidateVec(bad, key, raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // Block 1 cross-block start offset mismatch.
+    bad = vec;
+    bad[base_word + 5 + 2] += (1ULL << 13);
+    EXPECT_THAT(ValidateVec(bad, key, raw.size()),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+
+    // Shift all block offsets past end of buffer -> Q0..Q3 main bits OOB.
+    bad = vec;
+    const uint64_t shift_bits = static_cast<uint64_t>(bad.size()) * 64;
+    for (size_t b = 0; b < 3; ++b) {
+      bad[base_word + b * 5 + 2] += (shift_bits << 13);
+    }
+    for (size_t sz : {1, 40, 70, 100}) {
+      EXPECT_THAT(ValidateVec(bad, key, sz),
+                  absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+    }
+  }
+
+  // Indexed lexicon-3: tight out-of-bounds index (4 vs max 3) in each quarter.
+  {
+    const uint64_t key[2] = {
+        4ULL | (15ULL << 7) | (64ULL << 13),
+        (16ULL << 42) | (15ULL << 49) | (15ULL << 55) | (1ULL << 63),
+    };
+    const std::vector<uint64_t> base_vec = {
+        0x1111222233334444ULL,  // word 0: 4 x 16-bit lexicon-3 entries
+        0x3ULL,                 // word 1: Q0 tag map (elem 0 -> prof 3)
+        0x3ULL,                 // word 2: Q1 tag map (elem 32 -> prof 3)
+        (388ULL << 13) | 8ULL,  // word 3: offset_q1=388, half_size=8
+        0x3ULL,                 // word 4: Q2 tag map (elem 64 -> prof 3)
+        0x3ULL,                 // word 5: Q3 tag map (elem 96 -> prof 3)
+        0x0000000000003210ULL,  // word 6: Q0=0, Q1=1, Q2=2, Q3=3
+    };
+    EXPECT_THAT(ValidateVec(base_vec, key, 128), absl_testing::IsOk());
+    BindVec(base_vec, key);
+    EXPECT_EQ(reader_->SharedGet(0), 0x1111ULL);
+    EXPECT_EQ(reader_->SharedGet(32), 0x2222ULL);
+    EXPECT_EQ(reader_->SharedGet(64), 0x3333ULL);
+    EXPECT_EQ(reader_->SharedGet(96), 0x4444ULL);
+
+    for (size_t q = 0; q < 4; ++q) {
+      std::vector<uint64_t> bad = base_vec;
+      bad[6] = (bad[6] & ~(0xFULL << (q * 4))) | (4ULL << (q * 4));
+      if (q > 0) {
+        EXPECT_THAT(ValidateVec(bad, key, q * 32), absl_testing::IsOk())
+            << "q=" << q;
+      }
+      EXPECT_THAT(ValidateVec(bad, key, q * 32 + 1),
+                  absl_testing::StatusIs(absl::StatusCode::kInvalidArgument))
+          << "q=" << q;
+      EXPECT_THAT(ValidateVec(bad, key, 128),
+                  absl_testing::StatusIs(absl::StatusCode::kInvalidArgument))
+          << "q=" << q;
+    }
+  }
+
+  // Independent main-bits out-of-bounds checks for Q1, Q2, and Q3.
+  {
+    const uint64_t key[2] = {16ULL, 1ULL << 63};
+    const std::vector<uint64_t> full_vec = {
+        0ULL,                        // word 0: Q0 (0 bits)
+        0x3ULL,                      // word 1: Q1 (16 bits at [368, 384))
+        (368ULL << 13) | (16 + 64),  // word 2: offset_q1=368, half_size=80
+        0xFFULL,                     // word 3: Q2 (64 bits at [384, 448))
+        0x3ULL,                      // word 4: Q3 (16 bits at [448, 464))
+        0xAAAA000000000000ULL,       // word 5: Q1 main bits
+        0x1111222233334444ULL,       // word 6: Q2 main bits
+        0x000000000000BBBBULL,       // word 7: Q3 main bits
+    };
+    const auto span = absl::MakeConstSpan(full_vec);
+    for (size_t q = 1; q <= 3; ++q) {
+      EXPECT_THAT(ValidateVec(span.subspan(0, 4 + q), key, q * 32),
+                  absl_testing::IsOk());
+      EXPECT_THAT(ValidateVec(span.subspan(0, 4 + q), key, q * 32 + 1),
+                  absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+    }
+    EXPECT_THAT(ValidateVec(span, key, 128), absl_testing::IsOk());
+    BindVec(span, key);
+    EXPECT_EQ(reader_->SharedGet(32), 0xAAAAULL);
+    EXPECT_EQ(reader_->SharedGet(64), 0x4444ULL);
+    EXPECT_EQ(reader_->SharedGet(67), 0x1111ULL);
+    EXPECT_EQ(reader_->SharedGet(96), 0xBBBBULL);
+    for (size_t i = 0; i < 128; ++i) {
+      EXPECT_EQ(reader_->Get(i), reader_->SharedGet(i));
+    }
+  }
+}
+
+TEST_P(ShrunkArrayTest, ValidatedMutatedBuffersNeverCrashOnBindOrGet) {
+  uint64_t rng = 0x9E3779B97F4A7C15ULL;
+  auto next_u64 = [&]() {
+    uint64_t z = (rng += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+  };
+
+  std::vector<uint32_t> raw(180);
+  for (size_t i = 0; i < raw.size(); ++i) {
+    raw[i] = (i % 5 == 0) ? (500000u + static_cast<uint32_t>(i % 7))
+                          : static_cast<uint32_t>(i % 4);
+  }
+
+  for (int complexity = 1; complexity <= 3; ++complexity) {
+    std::vector<uint64_t> base_vec;
+    uint64_t base_key[2];
+    ShrunkArray::Write(raw.data(), raw.size(), complexity, base_key, &base_vec);
+
+    for (int trial = 0; trial < 200; ++trial) {
+      std::vector<uint64_t> vec = base_vec;
+      uint64_t key[2] = {base_key[0], base_key[1]};
+      const size_t query_size =
+          (trial % 4 == 0) ? static_cast<size_t>(next_u64() % (raw.size() + 32))
+                           : raw.size();
+
+      const int mode = trial % 5;
+      if (mode == 0 || mode == 3) {
+        key[next_u64() & 1] ^= (1ULL << (next_u64() & 63));
+      }
+      if ((mode == 1 || mode == 3) && !vec.empty()) {
+        vec[next_u64() % vec.size()] ^= (1ULL << (next_u64() & 63));
+      }
+      if (mode == 2 && !vec.empty()) {
+        vec.resize(next_u64() % vec.size());
+      }
+      if (mode == 4) {
+        key[0] = next_u64();
+        key[1] = next_u64();
+      }
+
+      if (ValidateVec(vec, key, query_size).ok()) {
+        BindVec(vec, key);
+        for (size_t i = 0; i < query_size; ++i) {
+          EXPECT_EQ(reader_->Get(i), reader_->SharedGet(i))
+              << "complexity=" << complexity << " trial=" << trial
+              << " i=" << i;
+        }
+        for (size_t i = query_size; i > 0; --i) {
+          EXPECT_EQ(reader_->Get(i - 1), reader_->SharedGet(i - 1));
+        }
+      }
+    }
+  }
+}
+
+TEST(ShrunkArrayValidateSpanSizesTest, RejectsInvalidSpanSizes) {
+  const uint64_t words[3] = {0, 0, 0};
+  const char bytes[24] = {};
+
+  for (size_t bad_key_words : {0, 1, 3}) {
+    EXPECT_THAT(
+        ShrunkArray::Validate(absl::MakeConstSpan(words, 2),
+                              absl::MakeConstSpan(words, bad_key_words)),
+        absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+  for (size_t bad_key_words : {0, 2}) {
+    EXPECT_THAT(
+        ShrunkArray::Validate1(absl::MakeConstSpan(words, 2),
+                               absl::MakeConstSpan(words, bad_key_words)),
+        absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+  for (size_t bad_key_bytes : {8, 15}) {
+    EXPECT_THAT(ShrunkArray::ValidateUnalignedLittleEndian(
+                    absl::MakeConstSpan(bytes, 16),
+                    absl::MakeConstSpan(bytes, bad_key_bytes)),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+  for (size_t bad_key_bytes : {7, 16}) {
+    EXPECT_THAT(ShrunkArray::ValidateUnalignedLittleEndian1(
+                    absl::MakeConstSpan(bytes, 16),
+                    absl::MakeConstSpan(bytes, bad_key_bytes)),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+  for (size_t bad_arr_bytes : {7, 9}) {
+    EXPECT_THAT(ShrunkArray::ValidateUnalignedLittleEndian(
+                    absl::MakeConstSpan(bytes, bad_arr_bytes),
+                    absl::MakeConstSpan(bytes, 16)),
+                absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
+  }
+  EXPECT_THAT(ShrunkArray::ValidateUnalignedLittleEndian1(
+                  absl::MakeConstSpan(bytes, 1), absl::MakeConstSpan(bytes, 8)),
+              absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 INSTANTIATE_TEST_SUITE_P(PerReader, ShrunkArrayTest, ::testing::Bool());

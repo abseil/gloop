@@ -260,6 +260,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -268,6 +269,8 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/check.h"
 #include "absl/numeric/bits.h"
+#include "absl/status/status.h"
+#include "absl/strings/str_cat.h"
 #include "absl/types/span.h"
 #include "gloop/base/port.h"
 #include "gloop/util/bits/bits.h"
@@ -2083,6 +2086,414 @@ inline uint64_t ReaderImpl<Base>::GetInternal(
   return ReadLexicon(profile, main_field);
 }
 
+constexpr uint64_t kOddBits = 0x5555555555555555;
+constexpr uint64_t kQuarterPositions = kPositionsPerTagMap;
+static_assert(kNumProfiles == 4);
+
+// Returns true if the bit range `[start_bit, start_bit + num_bits)` fits within
+// `num_words` 64-bit (`uint64_t`) words (not machine words, even on 32-bit
+// targets), without overflowing `uint64_t`.
+inline bool BitRangeFits(uint64_t start_bit, uint64_t num_bits,
+                         size_t num_words) {
+  return num_bits == 0 ||
+         (num_bits <= std::numeric_limits<uint64_t>::max() - start_bit &&
+          ((start_bit + num_bits - 1) >> 6) < num_words);
+}
+
+// Returns the total main-section bit width across all 32 2-bit profile tags
+// packed into `tag_map`, using per-profile widths in `width_main`.
+inline uint64_t TagMapWidthSum(const uint64_t tag_map,
+                               const int width_main[kNumProfiles]) {
+  const uint64_t count_00 =
+      absl::popcount((~tag_map & (~tag_map >> 1)) & kOddBits);
+  const uint64_t count_01 =
+      absl::popcount((tag_map & (~tag_map >> 1)) & kOddBits);
+  const uint64_t count_10 =
+      absl::popcount((~tag_map & (tag_map >> 1)) & kOddBits);
+  const uint64_t count_11 =
+      absl::popcount((tag_map & (tag_map >> 1)) & kOddBits);
+  return count_00 * width_main[0] + count_01 * width_main[1] +
+         count_10 * width_main[2] + count_11 * width_main[3];
+}
+
+// Returns the total main-section bit width of the first `count` 2-bit profile
+// tags in `tag_map`. Requires `count <= kQuarterPositions`.
+inline uint64_t TagMapPrefixWidthSum(const uint64_t tag_map,
+                                     const uint64_t count,
+                                     const int width_main[kNumProfiles]) {
+  DCHECK_LE(count, kQuarterPositions);
+  if (count == kQuarterPositions) {
+    return TagMapWidthSum(tag_map, width_main);
+  }
+  const uint64_t mask = (kuint64one << (count * kProfileBits)) - 1;
+  return TagMapWidthSum(tag_map & mask, width_main) -
+         (kQuarterPositions - count) * width_main[0];
+}
+
+// Decoded and validated fields extracted from `(dk0, dk1)`.
+struct ParsedDecodeKey {
+  // Bit width of main-section fields for each of the 4 profiles (0..64).
+  int width_main[kNumProfiles];
+  // Base bit offset where the index (if present) or main section starts;
+  // lexicons sit immediately below this offset.
+  uint64_t offset_base;
+  // Bit offset where lexicon 3 ends (and the non-indexed main section starts).
+  uint64_t offset_lex3;
+  // Maximum number of entries that fit in lexicon 3 below `offset_lex3`.
+  uint64_t max_lex3_entries;
+  // True when an index section of 5-word block descriptors is present.
+  bool index_present;
+  // True when profile-3 main fields can encode an index >= `max_lex3_entries`
+  // and therefore must be scanned and bounds-checked individually.
+  bool check_lex3_indices;
+};
+
+// Parses `(dk0, dk1)`, checks all decode-key invariants and lexicon bounds
+// against `num_words` 64-bit words, and populates `out`.
+absl::Status ParseAndValidateDecodeKey(const uint64_t dk0, const uint64_t dk1,
+                                       const size_t num_words,
+                                       ParsedDecodeKey& out) {
+  out.width_main[kNumProfiles - 1] = static_cast<int>(dk0 & 0x7F);
+  if (out.width_main[kNumProfiles - 1] > 64) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("decode_key main width 3 out of range: ",
+                     out.width_main[kNumProfiles - 1]));
+  }
+  const int width_lex6 = static_cast<int>((dk0 >> 7) & 0x3F) + 1;
+  uint64_t offset = dk0 >> 13;
+  out.offset_base = offset;
+
+  for (int p = 0; p < kNumProfiles - 1; ++p) {
+    const int wm = static_cast<int>((dk1 >> (14 * p)) & 0x7F);
+    const int wl = static_cast<int>((dk1 >> (14 * p + 7)) & 0x7F);
+    out.width_main[p] = wm;
+    if (wm > 64 || wl > 64) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("decode_key profile ", p, " width out of range"));
+    }
+    if (wl > 0) {
+      if (wm >= 64 || static_cast<uint64_t>(wl) >
+                          (std::numeric_limits<uint64_t>::max() >> wm)) {
+        return absl::InvalidArgumentError(
+            absl::StrCat("decode_key lexicon ", p, " width/size out of range"));
+      }
+      const uint64_t lex_bits = (kuint64one << wm) * static_cast<uint64_t>(wl);
+      if (offset < lex_bits) {
+        return absl::InvalidArgumentError(absl::StrCat(
+            "decode_key offset ", offset, " underflows lexicon ", p));
+      }
+      offset -= lex_bits;
+    }
+  }
+  out.offset_lex3 = offset;
+
+  const int width_lex3 = static_cast<int>((dk1 >> 42) & 0x7F);
+  if (width_lex3 > 64) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("decode_key lexicon width 3 out of range: ", width_lex3));
+  }
+  const int width_lex4 = static_cast<int>((dk1 >> 49) & 0x3F) + 1;
+  const int width_lex5 = static_cast<int>((dk1 >> 55) & 0x3F) + 1;
+
+  out.index_present = (dk1 >> 63) != 0;
+  if (out.index_present) {
+    if ((out.offset_base & 63) != 0) {
+      return absl::InvalidArgumentError(
+          "decode_key base offset is not 64-bit aligned when index is present");
+    }
+  } else if ((dk1 << 22) != 0) {
+    return absl::InvalidArgumentError(
+        "decode_key profiles 0..2 must be zero when index is absent");
+  }
+
+  if (width_lex3 == 0 &&
+      (width_lex4 != 1 || width_lex5 != 1 || width_lex6 != 1)) {
+    return absl::InvalidArgumentError(
+        "decode_key lexicon widths 4..6 must be zero when lexicon 3 is unused");
+  }
+  if (((dk1 >> 61) & 3) != 0) {
+    return absl::InvalidArgumentError("decode_key reserved bits must be zero");
+  }
+  if (!BitRangeFits(0, out.offset_base, num_words)) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "shrunk_array too small for base offset ", out.offset_base));
+  }
+
+  out.max_lex3_entries = 0;
+  if (width_lex3 > 0) {
+    if (out.offset_lex3 < static_cast<uint64_t>(width_lex3)) {
+      return absl::InvalidArgumentError(
+          "decode_key lexicon 3 offset smaller than lexicon width 3");
+    }
+    const uint64_t thresholds[kNumSublexicons] = {
+        static_cast<uint64_t>(width_lex3),
+        static_cast<uint64_t>(width_lex3 + width_lex4),
+        static_cast<uint64_t>(width_lex3 + width_lex4 + width_lex5),
+        static_cast<uint64_t>(width_lex3 + width_lex4 + width_lex5 +
+                              width_lex6),
+    };
+    const uint64_t cycle_width = thresholds[kNumSublexicons - 1];
+    const uint64_t rem = out.offset_lex3 % cycle_width;
+    uint64_t extra = 0;
+    for (int k = 0; k < kNumSublexicons - 1; ++k) {
+      extra += (rem >= thresholds[k]);
+    }
+    out.max_lex3_entries =
+        (out.offset_lex3 / cycle_width) * kNumSublexicons + extra;
+  }
+
+  // Base offset is 51 bits (dk0 >> 13), so max_lex3_entries < 2^51 (also
+  // preventing shift-by-64 UB when width_main[3] == 64).
+  const int wm3 = out.width_main[kNumProfiles - 1];
+  out.check_lex3_indices =
+      width_lex3 > 0 && wm3 > 0 &&
+      !(wm3 <= 51 && (kuint64one << wm3) <= out.max_lex3_entries);
+  return absl::OkStatus();
+}
+
+// Validates one 32-element quarter of an indexed block:
+// - `shrunk_array` / `num_words`: backing buffer and its length in 64-bit
+//   words.
+// - `tag_map`: 64-bit word holding 32 2-bit profile tags for this quarter.
+// - `count`: number of active elements in this quarter (`<= 32`).
+// - `start_bit` / `active_bits`: bit offset and total bit width of the first
+//   `count` elements' main-section fields.
+// - `key`: parsed decode key.
+// - `block_index` / `quarter`: indices (quarter in 0..3) for error messages.
+template <bool host_order, typename DataType>
+absl::Status ValidateQuarter(
+    const ConstUint64Ptr<host_order, DataType> shrunk_array,
+    const size_t num_words, const uint64_t tag_map, const uint64_t count,
+    const uint64_t start_bit, const uint64_t active_bits,
+    const ParsedDecodeKey& key, const uint64_t block_index, const int quarter) {
+  DCHECK_LE(count, kQuarterPositions);
+  if (!BitRangeFits(start_bit, active_bits, num_words)) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("shrunk_array block ", block_index, " quarter ", quarter,
+                     " main bits out of bounds"));
+  }
+  if (!key.check_lex3_indices) return absl::OkStatus();
+
+  const uint64_t mask = count == kQuarterPositions
+                            ? std::numeric_limits<uint64_t>::max()
+                            : (kuint64one << (count * kProfileBits)) - 1;
+  const uint64_t active_tags = tag_map & mask;
+  if ((active_tags & (active_tags >> 1) & kOddBits) == 0) {
+    return absl::OkStatus();
+  }
+  uint64_t bit_offset = start_bit;
+  uint64_t tags = tag_map;
+  for (uint64_t i = 0; i < count; ++i) {
+    const int profile = static_cast<int>(tags & kProfileMask);
+    const int width = key.width_main[profile];
+    if (profile == kNumProfiles - 1) {
+      const uint64_t idx =
+          ReadBitField<host_order, DataType>(shrunk_array, bit_offset, width);
+      if (idx >= key.max_lex3_entries) {
+        return absl::InvalidArgumentError(absl::StrCat(
+            "shrunk_array lexicon 3 index ", idx, " out of bounds (max ",
+            key.max_lex3_entries - 1, ")"));
+      }
+    }
+    bit_offset += width;
+    tags >>= kProfileBits;
+  }
+  return absl::OkStatus();
+}
+
+// Validates the main section (and any lexicon-3 indices) for `n` elements in a
+// non-indexed shrunk array.
+template <bool host_order, typename DataType>
+absl::Status ValidateNonIndexed(
+    const ConstUint64Ptr<host_order, DataType> shrunk_array,
+    const size_t num_words, const ParsedDecodeKey& key, const uint64_t n) {
+  const int wm = key.width_main[kNumProfiles - 1];
+  if (wm == 0) return absl::OkStatus();
+  if (n > (std::numeric_limits<uint64_t>::max() - key.offset_lex3) /
+              static_cast<uint64_t>(wm) ||
+      !BitRangeFits(key.offset_lex3, n * static_cast<uint64_t>(wm),
+                    num_words)) {
+    return absl::InvalidArgumentError(
+        "shrunk_array main section out of bounds");
+  }
+  if (key.check_lex3_indices) {
+    for (uint64_t i = 0; i < n; ++i) {
+      const uint64_t idx = ReadBitField<host_order, DataType>(
+          shrunk_array, key.offset_lex3 + i * static_cast<uint64_t>(wm), wm);
+      if (idx >= key.max_lex3_entries) {
+        return absl::InvalidArgumentError(absl::StrCat(
+            "shrunk_array lexicon 3 index ", idx, " at position ", i,
+            " out of bounds (max ", key.max_lex3_entries - 1, ")"));
+      }
+    }
+  }
+  return absl::OkStatus();
+}
+
+// Validates an indexed shrunk array (`key.index_present == true`). Without
+// `raw_size` (or `*raw_size == 0`), validates only the first block descriptor
+// header so `Bind()` will not abort. With `*raw_size > 0`, validates every
+// 128-element block descriptor covering `[0, *raw_size)`, cross-block offset
+// continuity, main-section bounds, and any required lexicon-3 indices.
+template <bool host_order, typename DataType>
+absl::Status ValidateIndexed(
+    const ConstUint64Ptr<host_order, DataType> shrunk_array,
+    const size_t num_words, const ParsedDecodeKey& key,
+    const std::optional<size_t> raw_size) {
+  const uint64_t base_word = key.offset_base >> 6;
+  if (!raw_size.has_value() || *raw_size == 0) {
+    if (base_word > num_words || num_words - base_word < 3) {
+      return absl::InvalidArgumentError(
+          "shrunk_array too small for first index block header");
+    }
+    const ConstUint64Ptr<host_order, DataType> desc = shrunk_array + base_word;
+    const uint64_t offset_q1 = desc[2] >> kHalfBlockSizeBits;
+    const uint64_t sum_q0 = TagMapWidthSum(desc[0], key.width_main);
+    if (offset_q1 < sum_q0) {
+      return absl::InvalidArgumentError(
+          "shrunk_array block 0 offset underflows quarter 0 width sum");
+    }
+    return absl::OkStatus();
+  }
+
+  const uint64_t n = static_cast<uint64_t>(*raw_size);
+  const uint64_t num_blocks = ((n - 1) >> (kPositionInTagMapBits + 2)) + 1;
+  const uint64_t last_in_block = (n - 1) & kPositionInBlockMask;
+  const uint64_t last_desc_offset =
+      std::max<uint64_t>(2, (last_in_block >> kPositionInTagMapBits) +
+                                (last_in_block >> (kPositionInTagMapBits + 1)));
+  if (base_word >= num_words || last_desc_offset >= num_words - base_word ||
+      (num_blocks - 1) > (num_words - base_word - 1 - last_desc_offset) / 5) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "shrunk_array too small for ", num_blocks, " index blocks"));
+  }
+
+  uint64_t prev_block_end = 0;
+  for (uint64_t b = 0; b < num_blocks; ++b) {
+    const ConstUint64Ptr<host_order, DataType> desc =
+        shrunk_array + base_word + b * 5;
+    const uint64_t offset_q1 = desc[2] >> kHalfBlockSizeBits;
+    const uint64_t half_size = desc[2] & 0x1FFF;
+    const uint64_t block_pos =
+        std::min<uint64_t>(kPositionsPerBlock, n - b * kPositionsPerBlock);
+
+    const uint64_t sum_q0 = TagMapWidthSum(desc[0], key.width_main);
+    if (offset_q1 < sum_q0) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "shrunk_array block ", b, " offset underflows quarter 0 width sum"));
+    }
+    const uint64_t block_start = offset_q1 - sum_q0;
+    if (b > 0 && block_start != prev_block_end) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "shrunk_array block ", b, " start offset mismatches previous block"));
+    }
+
+    const uint64_t count_q0 = std::min(kQuarterPositions, block_pos);
+    const uint64_t active_q0 =
+        count_q0 == kQuarterPositions
+            ? sum_q0
+            : TagMapPrefixWidthSum(desc[0], count_q0, key.width_main);
+    if (absl::Status s =
+            ValidateQuarter(shrunk_array, num_words, desc[0], count_q0,
+                            block_start, active_q0, key, b, 0);
+        !s.ok()) {
+      return s;
+    }
+    if (block_pos <= kQuarterPositions) continue;
+
+    const uint64_t count_q1 =
+        std::min(kQuarterPositions, block_pos - kQuarterPositions);
+    const uint64_t active_q1 =
+        TagMapPrefixWidthSum(desc[1], count_q1, key.width_main);
+    if (absl::Status s =
+            ValidateQuarter(shrunk_array, num_words, desc[1], count_q1,
+                            offset_q1, active_q1, key, b, 1);
+        !s.ok()) {
+      return s;
+    }
+    if (block_pos <= kPositionsPerHalfBlock) continue;
+
+    // block_pos > kPositionsPerHalfBlock guarantees Q1 is full (sum_q1 ==
+    // active_q1).
+    const uint64_t sum_q2 = TagMapWidthSum(desc[3], key.width_main);
+    if (half_size != active_q1 + sum_q2) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("shrunk_array block ", b, " half-block size mismatch"));
+    }
+    const uint64_t count_q2 =
+        std::min(kQuarterPositions, block_pos - kPositionsPerHalfBlock);
+    const uint64_t active_q2 =
+        count_q2 == kQuarterPositions
+            ? sum_q2
+            : TagMapPrefixWidthSum(desc[3], count_q2, key.width_main);
+    if (absl::Status s =
+            ValidateQuarter(shrunk_array, num_words, desc[3], count_q2,
+                            offset_q1 + active_q1, active_q2, key, b, 2);
+        !s.ok()) {
+      return s;
+    }
+    if (block_pos <= 3 * kQuarterPositions) continue;
+
+    const uint64_t q3_start = offset_q1 + half_size;
+    const uint64_t count_q3 = block_pos - 3 * kQuarterPositions;
+    const uint64_t active_q3 =
+        TagMapPrefixWidthSum(desc[4], count_q3, key.width_main);
+    if (absl::Status s =
+            ValidateQuarter(shrunk_array, num_words, desc[4], count_q3,
+                            q3_start, active_q3, key, b, 3);
+        !s.ok()) {
+      return s;
+    }
+    prev_block_end = q3_start + active_q3;
+  }
+  return absl::OkStatus();
+}
+
+template <bool host_order, typename DataType>
+absl::Status ValidateImpl(
+    const ConstUint64Ptr<host_order, DataType> shrunk_array,
+    const size_t num_words, const uint64_t dk0, const uint64_t dk1,
+    const std::optional<size_t> raw_size) {
+  ParsedDecodeKey key;
+  if (absl::Status s = ParseAndValidateDecodeKey(dk0, dk1, num_words, key);
+      !s.ok()) {
+    return s;
+  }
+  if (key.index_present) {
+    return ValidateIndexed(shrunk_array, num_words, key, raw_size);
+  }
+  if (!raw_size.has_value() || *raw_size == 0) {
+    return absl::OkStatus();
+  }
+  return ValidateNonIndexed(shrunk_array, num_words, key,
+                            static_cast<uint64_t>(*raw_size));
+}
+
+absl::Status ValidateUnalignedByteSpans(absl::Span<const char> shrunk_array,
+                                        absl::Span<const char> decode_key,
+                                        const size_t expected_key_words,
+                                        const std::optional<size_t> raw_size) {
+  const size_t expected_key_bytes = expected_key_words * sizeof(uint64_t);
+  if (decode_key.size() != expected_key_bytes) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("decode_key must be ", expected_key_bytes, " bytes, got ",
+                     decode_key.size()));
+  }
+  if (shrunk_array.size() % sizeof(uint64_t) != 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("shrunk_array byte size must be a multiple of ",
+                     sizeof(uint64_t), ", got ", shrunk_array.size()));
+  }
+  const uint64_t dk0 = LittleEndian::Load64(decode_key.data());
+  const uint64_t dk1 =
+      expected_key_words == 2
+          ? LittleEndian::Load64(decode_key.data() + sizeof(uint64_t))
+          : 0;
+  return ValidateImpl<false, char>(
+      ConstUint64Ptr<false, char>(shrunk_array.data()),
+      shrunk_array.size() / sizeof(uint64_t), dk0, dk1, raw_size);
+}
+
 }  // anonymous namespace
 
 ///////
@@ -2124,6 +2535,44 @@ const uint64_t* ShrunkArray::Copy(absl::Span<const uint64_t> shrunk_vector) {
   uint64_t* shrunk_array = new uint64_t[shrunk_vector.size()];
   std::copy(shrunk_vector.begin(), shrunk_vector.end(), shrunk_array);
   return shrunk_array;
+}
+
+absl::Status ShrunkArray::Validate(absl::Span<const uint64_t> shrunk_array,
+                                   absl::Span<const uint64_t> decode_key,
+                                   std::optional<size_t> raw_size) {
+  if (decode_key.size() != 2) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "decode_key must have 2 elements, got ", decode_key.size()));
+  }
+  return ValidateImpl<true, uint64_t>(
+      ConstUint64Ptr<true, uint64_t>(shrunk_array.data()), shrunk_array.size(),
+      decode_key[0], decode_key[1], raw_size);
+}
+
+absl::Status ShrunkArray::Validate1(absl::Span<const uint64_t> shrunk_array,
+                                    absl::Span<const uint64_t> decode_key,
+                                    std::optional<size_t> raw_size) {
+  if (decode_key.size() != 1) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "decode_key must have 1 element, got ", decode_key.size()));
+  }
+  return ValidateImpl<true, uint64_t>(
+      ConstUint64Ptr<true, uint64_t>(shrunk_array.data()), shrunk_array.size(),
+      decode_key[0], /*dk1=*/0, raw_size);
+}
+
+absl::Status ShrunkArray::ValidateUnalignedLittleEndian(
+    absl::Span<const char> shrunk_array, absl::Span<const char> decode_key,
+    std::optional<size_t> raw_size) {
+  return ValidateUnalignedByteSpans(shrunk_array, decode_key,
+                                    /*expected_key_words=*/2, raw_size);
+}
+
+absl::Status ShrunkArray::ValidateUnalignedLittleEndian1(
+    absl::Span<const char> shrunk_array, absl::Span<const char> decode_key,
+    std::optional<size_t> raw_size) {
+  return ValidateUnalignedByteSpans(shrunk_array, decode_key,
+                                    /*expected_key_words=*/1, raw_size);
 }
 
 namespace {

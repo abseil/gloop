@@ -81,7 +81,7 @@ def proto_data(
         proto_deps = proto_deps,
         output_to_bindir = output_to_bindir,
         descriptor_set = descriptor_set,
-        **kwargs
+        **kwargs,
     )
 
     if include_test:
@@ -134,7 +134,7 @@ def anticodex_tool(
             deps = proto_deps,
             descriptor_set = descriptor_set,
             proto_name = proto,
-            **kwargs
+            **kwargs,
         )
     else:
         fail("Unsupported output format: %s" % output)

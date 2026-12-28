@@ -56,8 +56,10 @@
 #include <stddef.h>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/types/span.h"
 
 class ShrunkArray {
@@ -148,6 +150,39 @@ class ShrunkArray {
   // function; you are welcome to copy the vector by other means.
 
   static const uint64_t* Copy(absl::Span<const uint64_t> shrunk_vector);
+
+  // Validates `decode_key` (size 2) and `shrunk_array` so `Reader::Bind()` will
+  // not abort. When `raw_size` is provided, also validates index block
+  // descriptors, main-section bounds, and lexicon-3 indices so `Get(i)` and
+  // `SharedGet(i)` stay in bounds for all `i < *raw_size`.
+  //
+  // Complexity (no heap allocations):
+  // - Without `raw_size` (or `*raw_size == 0`): O(1).
+  // - With `raw_size`, no index: O(1), or O(*raw_size) if lexicon-3 indices
+  //   can exceed the lexicon size.
+  // - With `raw_size`, indexed: O(*raw_size / 128), or O(*raw_size) if
+  //   lexicon-3 indices need scanning.
+  static absl::Status Validate(absl::Span<const uint64_t> shrunk_array,
+                               absl::Span<const uint64_t> decode_key,
+                               std::optional<size_t> raw_size = std::nullopt);
+
+  // Like `Validate()`, for `Reader::Bind1()` (`decode_key` has size 1;
+  // `decode_key[1]` is implicitly zero). O(1).
+  static absl::Status Validate1(absl::Span<const uint64_t> shrunk_array,
+                                absl::Span<const uint64_t> decode_key,
+                                std::optional<size_t> raw_size = std::nullopt);
+
+  // Like `Validate()`, for unaligned little-endian byte buffers (`shrunk_array`
+  // byte size a multiple of 8, `decode_key` 16 bytes).
+  static absl::Status ValidateUnalignedLittleEndian(
+      absl::Span<const char> shrunk_array, absl::Span<const char> decode_key,
+      std::optional<size_t> raw_size = std::nullopt);
+
+  // Like `ValidateUnalignedLittleEndian()`, for `Bind1()` (`decode_key` 8
+  // bytes, second key word implicitly zero). O(1).
+  static absl::Status ValidateUnalignedLittleEndian1(
+      absl::Span<const char> shrunk_array, absl::Span<const char> decode_key,
+      std::optional<size_t> raw_size = std::nullopt);
 
   // A Reader binds to a shrunk array and recovers the original raw
   // values that were passed to Write().
