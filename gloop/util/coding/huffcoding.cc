@@ -44,8 +44,9 @@ HuffmanCode* HuffmanCode::Create(const int* count, int N, int max_length) {
   // code will not be optimal.
   DCHECK(N > 1);
   CHECK(N >= 0);
-  CHECK((unsigned int)N <= (1u << max_length));
-  CHECK(max_length <= 27);  // Encoder table can only support upto 27
+  CHECK_GE(max_length, 0);
+  CHECK_LE(max_length, 27);  // Encoder table can only support upto 27
+  CHECK_LE(static_cast<unsigned int>(N), 1u << max_length);
 
   absl::FixedArray<Symbol, 0> sym(N);
 
@@ -58,7 +59,6 @@ HuffmanCode* HuffmanCode::Create(const int* count, int N, int max_length) {
     for (int i = 0; i < N; i++) {
       sym[i].id_ = i;
       sym[i].count_ = std::max(count[i] >> shift_amount, 1);
-      sym[i].encoding_ = 0;
       sym[i].length_ = 0;
       sym[i].next_ = nullptr;
       sym[i].last_ = &sym[i];

@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -310,6 +311,47 @@ TEST(HuffCoding, TableDecoderOverlappingEncodings) {
   EXPECT_THAT(
       td.TryInitializeFromEncoder(&te),
       StatusIs(absl::StatusCode::kInvalidArgument, HasSubstr("overlap")));
+}
+
+TEST(HuffCoding, CreateMaxIntCountsDoNotOverflow) {
+  constexpr int kMaxInt = std::numeric_limits<int>::max();
+  // Eight equal INT_MAX counts detect both signed 32-bit overflow and unsigned
+  // 32-bit wraparound; max_length=8 prevents shift retries from masking wrap.
+  static constexpr int kCounts[] = {kMaxInt, kMaxInt, kMaxInt, kMaxInt,
+                                    kMaxInt, kMaxInt, kMaxInt, kMaxInt};
+  std::unique_ptr<HuffmanCode> code =
+      absl::WrapUnique(HuffmanCode::Create(kCounts, /*N=*/8, /*max_length=*/8));
+  for (int sym = 0; sym < 8; ++sym) {
+    EXPECT_EQ(code->EncodingLength(sym), 3);
+  }
+}
+
+TEST(HuffCoding, CreateLargeCountsPreserveOptimalLengths) {
+  // Merged counts exceed INT32_MAX mid-build; 32-bit wraparound corrupts heap
+  // order and assigns non-optimal lengths [2, 2, 4, 4, 3, 2].
+  static constexpr int kCounts[] = {1'000'000'000, 1'000'000'000,
+                                    1'000'000'000, 1'500'000'000,
+                                    1'800'000'000, 2'000'000'000};
+  std::unique_ptr<HuffmanCode> code =
+      absl::WrapUnique(HuffmanCode::Create(kCounts, /*N=*/6, /*max_length=*/8));
+  EXPECT_EQ(code->EncodingLength(0), 3);
+  EXPECT_EQ(code->EncodingLength(1), 3);
+  EXPECT_EQ(code->EncodingLength(2), 3);
+  EXPECT_EQ(code->EncodingLength(3), 3);
+  EXPECT_EQ(code->EncodingLength(4), 2);
+  EXPECT_EQ(code->EncodingLength(5), 2);
+}
+
+TEST(HuffCoding, CreateFromFreqCountPairsLargeCountsDoNotOverflow) {
+  constexpr int kMaxInt = std::numeric_limits<int>::max();
+  static constexpr int kPairs[] = {0, kMaxInt, 1, kMaxInt,
+                                   2, kMaxInt, 3, kMaxInt};
+  std::unique_ptr<HuffmanCode> code =
+      absl::WrapUnique(HuffmanCode::CreateFromFreqCountPairs(
+          kPairs, /*N=*/4, /*num_symbols=*/4, /*max_len=*/8));
+  for (int sym = 0; sym < 4; ++sym) {
+    EXPECT_EQ(code->EncodingLength(sym), 2);
+  }
 }
 
 void BM_HuffmanRestore(benchmark::State& b) {

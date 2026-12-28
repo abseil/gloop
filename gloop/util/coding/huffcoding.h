@@ -104,12 +104,15 @@ class HuffmanCode {
 
   // Info kept per symbol
   struct Symbol {
-    uint32_t id_;        // The symbol itself
-    int count_;          // Frequency for symbol
-    int length_;         // Encoding length
-    uint32_t encoding_;  // Assigned encoding
-    Symbol* next_;       // Next symbol in this set
-    Symbol* last_;       // Last symbol in this set
+    // Frequency for symbol (or merged set). Cannot overflow int64_t (2^63 - 1):
+    // Create() enforces N <= 2^27 (max_length <= 27) and clamps each 32-bit int
+    // count to [1, 2^31 - 1]. For N >= 1, N - 1 merges (each adding +1) yield
+    // at most N * (2^31 - 1) + (N - 1) = N * 2^31 - 1 <= 2^58 - 1.
+    int64_t count_;
+    uint32_t id_;   // The symbol itself
+    int length_;    // Encoding length
+    Symbol* next_;  // Next symbol in this set
+    Symbol* last_;  // Last symbol in this set
   };
 
   // Helper functions
