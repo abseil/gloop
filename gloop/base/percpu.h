@@ -253,15 +253,19 @@ ABSL_DEPRECATED("Prefer RseqVirtualFlatCpuId")
 inline int16_t RseqVcpuId() { return __rseq_abi.vcpu_id; }
 ABSL_DEPRECATED("Prefer RseqVirtualFlatCpuId")
 inline int RseqVcpuFlat() { return __rseq_abi.vcpu_flat; }
+inline size_t RseqVirtualFlatCpuIdOffset() {
+  return __rseq_virtual_flat_cpu_id_offset.load(std::memory_order_relaxed);
+}
 inline int16_t RseqVirtualFlatCpuId() {
   return *reinterpret_cast<volatile int16_t*>(
       reinterpret_cast<volatile char*>(&__rseq_abi) +
-      __rseq_virtual_flat_cpu_id_offset.load(std::memory_order_relaxed));
+      RseqVirtualFlatCpuIdOffset());
 }
 inline volatile kernel_rseq* RseqAbi() { return &__rseq_abi; }
 #else  // !PERCPU_USE_RSEQ
 inline int RseqCpuId() { return kCpuIdUnsupported; }
 inline int16_t RseqVcpuId() { return kCpuIdUnsupported; }
+inline size_t RseqVirtualFlatCpuIdOffset() { return 0; }
 inline int16_t RseqVirtualFlatCpuId() { return kCpuIdUnsupported; }
 inline int RseqVcpuFlat() { return kCpuIdUnsupported; }
 inline volatile kernel_rseq* RseqAbi() { return nullptr; }

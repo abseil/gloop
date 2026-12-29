@@ -19,6 +19,7 @@
 #define THIRD_PARTY_GLOOP_CONCURRENT_PERCPU_VCPU_COUNTER_NATIVE_H_
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 
@@ -61,13 +62,26 @@ class VcpuCounter {
       base::subtle::percpu::AtomicFetchAddSlow(c_, increment);
       return;
     }
+    // Prevent the compiler from hoisting the relaxed offset load above the
+    // volatile __rseq_abi.cpu_id read in IsFast(), which could otherwise
+    // read the pre-init offset if a signal handler ran InitThreadCpuId() in
+    // between (see percpu.cc).
+    std::atomic_signal_fence(std::memory_order_acquire);
+    // Load the offset outside the restartable section so the compiler can
+    // emit a direct PC-relative load when DSO-local and hoist the GOT/page
+    // lookup on PIC and AArch64. `scratch` is early-clobber (`=&r`) so
+    // `cpu_id_offset` remains intact if the sequence restarts on abort.
+    const std::size_t cpu_id_offset =
+        base::subtle::percpu::RseqVirtualFlatCpuIdOffset();
     int64_t scratch;
     [[maybe_unused]] int64_t value;
     // clang-format off
     asm volatile(
       PERCPU_RSEQ_PROLOGUE(VcpuCounter_Add, scratch)
       "4:\n"
-      PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID(scratch)
+      // Load signed 16-bit virtual-flat CPU ID (vcpu_id, mm_cid, or low 16
+      // bits of cpu_id) into `scratch`.
+      PERCPU_RSEQ_LOAD_VIRTUAL_FLAT_CPU_ID_WITH_OFFSET(cpu_id_offset, scratch)
 #if defined(__aarch64__)
       R"(
         /* Scale CPU ID to a byte offset in this counter's per-CPU array. */
@@ -95,6 +109,7 @@ class VcpuCounter {
       : [delta] "er"(increment),
 #endif
         PERCPU_RSEQ_INPUTS,
+        [cpu_id_offset] "r"(cpu_id_offset),
         [handle] "r"(c_.rep),
         [shift] "n"(PERCPU_BYTES_PER_REGION_SHIFT)
       : PERCPU_RSEQ_CLOBBERS, "memory");
