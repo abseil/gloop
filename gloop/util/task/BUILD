@@ -257,7 +257,6 @@ cc_library(
     hdrs = ["status_matchers_internal.h"],
     textual_hdrs = ["status_matchers.h"],
     visibility = [
-        "//visibility:private",
     ],
     deps = [
         "//gloop:enforce_gloop_support",
