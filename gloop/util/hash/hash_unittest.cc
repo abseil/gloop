@@ -691,8 +691,7 @@ TEST(Hash, BasicStats) {
     }
   }
 
-  // Sadly, our hash<string> is a 32-bit hash, even though it returns size_t.
-  EXPECT_GT(log2(max_hash - min_hash), 31.99);
+  EXPECT_GT(log2(max_hash - min_hash), sizeof(size_t) == 8 ? 63.99 : 31.99);
 
   LOG(INFO) << " range(...) = " << std::hex << min_hash << " to " << max_hash;
   LOG(INFO) << " sample hash: string(1, c[67]) -> " << std::hex

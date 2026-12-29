@@ -97,6 +97,7 @@
 #include "absl/base/config.h"
 #include "absl/base/macros.h"
 #include "absl/base/optimization.h"
+#include "absl/hash/hash.h"
 #include "absl/numeric/int128.h"
 #include "absl/strings/string_view.h"
 #include "gloop/base/port.h"
@@ -207,19 +208,7 @@ struct hash<T*> {
 template <typename CharT, typename Traits, typename Alloc>
 struct hash<std::basic_string<CharT, Traits, Alloc>> {
   size_t operator()(const std::basic_string<CharT, Traits, Alloc>& k) const {
-#if (defined(__GOOGLE3_RANDOMIZE_UNORDERED_CONTAINERS) || \
-     (defined(__GOOGLE3_RANDOMIZATION_ROLLOUT) &&         \
-      __GOOGLE3_RANDOMIZATION_ROLLOUT > 3)) &&            \
-    !defined(__GOOGLE3_RANDOMIZATION_TEMPORARY_OPTOUT)
-    return (reinterpret_cast<size_t>(&::std::nothrow) >> 12) +
-           Hash32StringWithSeed(absl::string_view(k), MIX32);
-#elif defined(__GOOGLE3_RANDOMIZATION_ROLLOUT) && \
-    __GOOGLE3_RANDOMIZATION_ROLLOUT > 1 &&        \
-    !defined(__GOOGLE3_RANDOMIZATION_TEMPORARY_OPTOUT)
-    return 0xDF7B5A63 + Hash32StringWithSeed(absl::string_view(k), MIX32);
-#else
-    return Hash32StringWithSeed(absl::string_view(k), MIX32);
-#endif
+    return absl::HashOf(k);
   }
 };
 
