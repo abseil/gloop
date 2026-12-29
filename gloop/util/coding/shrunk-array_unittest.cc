@@ -1368,6 +1368,24 @@ TEST_P(ShrunkArrayTest, ValidateRejectsMalformedDecodeKeys) {
               absl_testing::StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
+TEST_P(ShrunkArrayTest, ValidateRejectsNonZeroDecodeKeyWithEmptyBuffer) {
+  const uint64_t key_nonzero_width[2] = {1ULL, 0};
+  EXPECT_THAT(
+      ValidateCurrent(nullptr, 0, key_nonzero_width),
+      absl_testing::StatusIs(absl::StatusCode::kInvalidArgument,
+                             ::testing::HasSubstr("decode_key={0x1, 0x0}")));
+  EXPECT_THAT(
+      ValidateCurrent(nullptr, 0, key_nonzero_width, /*raw_size=*/0),
+      absl_testing::StatusIs(absl::StatusCode::kInvalidArgument,
+                             ::testing::HasSubstr("decode_key={0x1, 0x0}")));
+  EXPECT_THAT(
+      Validate1Vec({}, key_nonzero_width[0]),
+      absl_testing::StatusIs(absl::StatusCode::kInvalidArgument,
+                             ::testing::HasSubstr("decode_key={0x1, 0x0}")));
+  const uint64_t zero_key[2] = {0, 0};
+  EXPECT_THAT(ValidateCurrent(nullptr, 0, zero_key), absl_testing::IsOk());
+}
+
 TEST_P(ShrunkArrayTest, ValidateRejectsTruncatedAndCorruptedBuffers) {
   // Base offset past end of buffer.
   {

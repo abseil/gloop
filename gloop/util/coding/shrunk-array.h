@@ -151,10 +151,12 @@ class ShrunkArray {
 
   static const uint64_t* Copy(absl::Span<const uint64_t> shrunk_vector);
 
-  // Validates `decode_key` (size 2) and `shrunk_array` so `Reader::Bind()` will
-  // not abort. When `raw_size` is provided, also validates index block
-  // descriptors, main-section bounds, and lexicon-3 indices so `Get(i)` and
-  // `SharedGet(i)` stay in bounds for all `i < *raw_size`.
+  // Validates `decode_key` (size 2) and `shrunk_array` header/first-element
+  // bounds so `Reader::Bind()` will not abort and a non-zero `decode_key`
+  // cannot be associated with an empty buffer. When `raw_size` is provided,
+  // also validates index block descriptors, main-section bounds, and lexicon-3
+  // indices so `Get(i)` and `SharedGet(i)` stay in bounds for all
+  // `i < *raw_size`.
   //
   // Complexity (no heap allocations):
   // - Without `raw_size` (or `*raw_size == 0`): O(1).

@@ -2463,6 +2463,18 @@ absl::Status ValidateImpl(
     return ValidateIndexed(shrunk_array, num_words, key, raw_size);
   }
   if (!raw_size.has_value() || *raw_size == 0) {
+    // Non-empty non-indexed encodings with positive main width always write at
+    // least one element, so a non-zero decode key cannot be associated with an
+    // empty buffer (or a buffer too small for element 0).
+    if (key.width_main[kNumProfiles - 1] > 0 &&
+        !BitRangeFits(key.offset_lex3, key.width_main[kNumProfiles - 1],
+                      num_words)) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "shrunk_array main section out of bounds for decode_key={0x",
+          absl::Hex(dk0), ", 0x", absl::Hex(dk1), "} (offset_lex3=",
+          key.offset_lex3, ", width_main=", key.width_main[kNumProfiles - 1],
+          ", num_words=", num_words, ")"));
+    }
     return absl::OkStatus();
   }
   return ValidateNonIndexed(shrunk_array, num_words, key,
