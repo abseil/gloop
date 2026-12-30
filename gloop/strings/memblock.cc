@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -41,6 +42,7 @@
 #include "absl/container/internal/layout.h"
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
+#include "absl/memory/memory.h"
 #include "absl/strings/cord.h"
 #include "absl/synchronization/mutex.h"
 #include "gloop/base/config.h"
@@ -419,6 +421,37 @@ int64_t MMappedMemBlock::TotalMappedBytes() {
 #endif  // ABSL_HAVE_MMAP
 
 NoCleanupMemBlock::~NoCleanupMemBlock() = default;
+
+AlignedMemBlock::AlignedMemBlock(void* absl_nullable data, size_t length,
+                                 std::align_val_t alignment)
+    : MemBlock(data, length), alignment_(alignment) {}
+
+absl_nullable std::unique_ptr<AlignedMemBlock> AlignedMemBlock::TryNew(
+    size_t length, size_t alignment) {
+  CHECK(std::has_single_bit(alignment))
+      << " alignment (" << alignment << ") is not a power of 2.";
+  if (length > std::numeric_limits<size_t>::max() - alignment) {
+    return nullptr;
+  }
+  const std::align_val_t align_val{alignment};
+  void* data = nullptr;
+  if (length > 0) {
+    data = ::operator new(length, align_val, std::nothrow);
+    if (data == nullptr) {
+      return nullptr;
+    }
+    CHECK_EQ(0u, reinterpret_cast<uintptr_t>(data) & (alignment - 1));
+  }
+  AlignedMemBlock* block =
+      new (std::nothrow) AlignedMemBlock(data, length, align_val);
+  if (block == nullptr) {
+    if (data != nullptr) {
+      ::operator delete(data, length, align_val);
+    }
+    return nullptr;
+  }
+  return absl::WrapUnique(block);
+}
 
 AlignedMemBlock::AlignedMemBlock(size_t length, size_t alignment)
     : MemBlock(length == 0 ? nullptr

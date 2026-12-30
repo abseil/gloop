@@ -308,6 +308,16 @@ class NoCleanupMemBlock : public MemBlock {
 // a specified block size boundary, which must be a power of two.
 class AlignedMemBlock : public MemBlock {
  public:
+  // Allocates an AlignedMemBlock of `length` bytes aligned on `alignment`,
+  // returning nullptr if memory allocation fails instead of aborting.
+  //
+  // `alignment` must be a power of 2. If `length` is 0, returns a non-null
+  // AlignedMemBlock with `data() == nullptr` and `length() == 0` (unless
+  // allocating the AlignedMemBlock object itself fails). If
+  // `length + alignment` would overflow `size_t`, returns nullptr.
+  static absl_nullable std::unique_ptr<AlignedMemBlock> TryNew(
+      size_t length, size_t alignment);
+
   // Initializes the MemBlock by allocating 'length' bytes of data aligned on
   // the specified 'alignment' size boundary.
   //
@@ -343,6 +353,9 @@ class AlignedMemBlock : public MemBlock {
   ~AlignedMemBlock() override;
 
  private:
+  AlignedMemBlock(void* absl_nullable data, size_t length,
+                  std::align_val_t alignment);
+
   // Hold the alignment so that it can be passed to operator delete.
   const std::align_val_t alignment_;
 };
