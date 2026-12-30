@@ -189,10 +189,10 @@ class Elf32 {
   // What should be in the EI_CLASS header.
   static constexpr int kElfClass = ELFCLASS32;
 
-  // Given a symbol pointer, return the binding type (eg STB_WEAK).
-  static char Bind(const Elf32_Sym* sym) { return ELF32_ST_BIND(sym->st_info); }
-  // Given a symbol pointer, return the symbol type (eg STT_FUNC).
-  static char Type(const Elf32_Sym* sym) { return ELF32_ST_TYPE(sym->st_info); }
+  // Given a symbol, return the binding type (eg STB_WEAK).
+  static char Bind(const Elf32_Sym& sym) { return ELF32_ST_BIND(sym.st_info); }
+  // Given a symbol, return the symbol type (eg STT_FUNC).
+  static char Type(const Elf32_Sym& sym) { return ELF32_ST_TYPE(sym.st_info); }
 
   // Extract the symbol index from the r_info field of a relocation.
   static int r_sym(const Elf32_Word r_info) { return ELF32_R_SYM(r_info); }
@@ -212,8 +212,8 @@ class Elf64 {
   // What should be in the EI_CLASS header.
   static constexpr int kElfClass = ELFCLASS64;
 
-  static char Bind(const Elf64_Sym* sym) { return ELF64_ST_BIND(sym->st_info); }
-  static char Type(const Elf64_Sym* sym) { return ELF64_ST_TYPE(sym->st_info); }
+  static char Bind(const Elf64_Sym& sym) { return ELF64_ST_BIND(sym.st_info); }
+  static char Type(const Elf64_Sym& sym) { return ELF64_ST_TYPE(sym.st_info); }
   static int r_sym(const Elf64_Xword r_info) { return ELF64_R_SYM(r_info); }
 };
 
@@ -395,6 +395,20 @@ class ElfSectionReader {
     return contents_ + offset;
   }
 
+  // Copies the T at the given offset within this section to `*value`. Returns
+  // false if the section does not contain all of it. Sections need not be
+  // aligned for T, so read structures from them with this rather than through
+  // a T*.
+  template <typename T>
+  bool Read(size_t offset, T* value) const {
+    if (contents_ == nullptr || offset > section_size_ ||
+        section_size_ - offset < sizeof(T)) {
+      return false;
+    }
+    memcpy(value, contents_ + offset, sizeof(T));
+    return true;
+  }
+
   const char* contents() const { return contents_; }
   size_t section_size() const { return section_size_; }
 
@@ -557,13 +571,13 @@ class SymbolIterator {
   // REQUIRES: !done()
   void Next() { ++symbol_within_section_; }
 
-  // Return a pointer to the current symbol.
+  // Copies the current symbol to `*sym`. Returns false if the section does not
+  // contain all of it.
   // REQUIRES: !done()
-  const typename ElfArch::Sym* GetSymbol() const {
+  bool GetSymbol(typename ElfArch::Sym* sym) const {
     CHECK(!done());
-    return reinterpret_cast<const typename ElfArch::Sym*>(
-        symbol_section_->GetOffset(symbol_within_section_ *
-                                   symbol_section_->header().sh_entsize));
+    return symbol_section_->Read(
+        symbol_within_section_ * symbol_section_->header().sh_entsize, sym);
   }
 
   // Return the name of the current symbol, nullptr if it has none.
@@ -582,9 +596,9 @@ class SymbolIterator {
 
  private:
   const char* GetSymbolNameInternal(bool verify_nul_termination) const {
-    const auto* const sym = GetSymbol();
-    if (sym == nullptr) return nullptr;
-    const int name_offset = sym->st_name;
+    typename ElfArch::Sym sym;
+    if (!GetSymbol(&sym)) return nullptr;
+    const int name_offset = sym.st_name;
     const size_t str_section_sz = string_section_->section_size();
     if (name_offset == 0 || str_section_sz == 0 ||
         name_offset > str_section_sz - 1) {
@@ -766,7 +780,7 @@ class ElfReaderImpl {
   }
 
   // Return true if we can use this symbol in Address-to-Symbol map.
-  bool CanUseSymbol(const typename ElfArch::Sym* sym) {
+  bool CanUseSymbol(const typename ElfArch::Sym& sym) {
     const char type = ElfArch::Type(sym);
     // For now we only save FUNC and NOTYPE symbols. For now we just
     // care about functions, but some functions written in assembler
@@ -784,7 +798,7 @@ class ElfReaderImpl {
     // assembly), but which we still need to handle properly. Fortunately, all
     // these examples seem to have STT_FUNC type, whereas real throwaway
     // symbols have STT_NOTYPE type.
-    if (type != STT_FUNC && sym->st_size == 0) {
+    if (type != STT_FUNC && sym.st_size == 0) {
       return false;
     }
 
@@ -805,11 +819,11 @@ class ElfReaderImpl {
          it.Next()) {
       // Verify the symbol is good without touching .strtab/.dynstr, as doing so
       // would significantly increase RSS.
-      if (!it.SymbolNameValid()) continue;
+      typename ElfArch::Sym sym;
+      if (!it.SymbolNameValid() || !it.GetSymbol(&sym)) continue;
 
-      const typename ElfArch::Sym* sym = it.GetSymbol();
       if (CanUseSymbol(sym)) {
-        const int sec = sym->st_shndx;
+        const int sec = sym.st_shndx;
 
         // We don't support special section indices. The most common
         // is SHN_ABS, for absolute symbols used deep in the bowels of
@@ -820,7 +834,7 @@ class ElfReaderImpl {
         }
         if (sec >= num_sections) {
           LOG(ERROR) << "Ignoring symbol @"
-                     << reinterpret_cast<void*>(sym->st_value)
+                     << reinterpret_cast<void*>(sym.st_value)
                      << " due to bogus section index " << sec;
           continue;
         }
@@ -833,8 +847,9 @@ class ElfReaderImpl {
         const uint64_t real_base = mem_offset - (file_offset - off_);
         const uint64_t adjust = real_base - expected_base;
 
-        const uint64_t start = sym->st_value + adjust;
-        addr_to_sym_map.push_back(std::make_pair(start, sym));
+        const uint64_t start = sym.st_value + adjust;
+        addr_to_sym_map.push_back(
+            std::make_pair(start, it.GetCurrentSymbolIndex()));
       }
     }
     std::sort(addr_to_sym_map.begin(), addr_to_sym_map.end(), &AddrToSymSorter);
@@ -867,23 +882,31 @@ class ElfReaderImpl {
     const ElfSectionReader<ElfArch>* const string_section = this->GetSection(
         symbol_section->header().sh_link, /*read_contents=*/true);
 
+    // Returns the symbol with the given index, which the loop above read from
+    // symbol_section.
+    auto symbol_at = [symbol_section](int index) {
+      return base::UnalignedLoad<typename ElfArch::Sym>(
+          symbol_section->contents() + index * sizeof(typename ElfArch::Sym));
+    };
+
     typename AddrToSymMap::iterator curr = addr_to_sym_map.begin();
     const char* const string_section_end =
         string_section->contents() + string_section->section_size();
     symbols->ReserveAdditionalSymbols(addr_to_sym_map.size());
     // Always insert the first symbol.
-    if (!symbols->AddSymbol(string_section->GetOffset(curr->second->st_name),
+    const typename ElfArch::Sym first_sym = symbol_at(curr->second);
+    if (!symbols->AddSymbol(string_section->GetOffset(first_sym.st_name),
                             string_section_end, curr->first,
-                            curr->second->st_size)) {
+                            first_sym.st_size)) {
       return false;
     }
     typename AddrToSymMap::iterator prev = curr++;
     for (; curr != addr_to_sym_map.end(); ++curr) {
       const uint64_t prev_addr = prev->first;
       const uint64_t curr_addr = curr->first;
-      const typename ElfArch::Sym* const prev_sym = prev->second;
-      const typename ElfArch::Sym* const curr_sym = curr->second;
-      if (prev_addr + prev_sym->st_size <= curr_addr ||
+      const typename ElfArch::Sym prev_sym = symbol_at(prev->second);
+      const typename ElfArch::Sym curr_sym = symbol_at(curr->second);
+      if (prev_addr + prev_sym.st_size <= curr_addr ||
           // The next condition is true if two symbols overlap like this:
           //
           //   Previous symbol  |----------------------------|
@@ -900,10 +923,10 @@ class ElfReaderImpl {
           // lookup for any address in [curr_addr, curr_addr + its size)
           // (e.g. 0619e071) will produce the current symbol,
           // which is the desired outcome.
-          prev_addr + prev_sym->st_size < curr_addr + curr_sym->st_size) {
-        const char* name = string_section->GetOffset(curr_sym->st_name);
+          prev_addr + prev_sym.st_size < curr_addr + curr_sym.st_size) {
+        const char* name = string_section->GetOffset(curr_sym.st_name);
         if (!symbols->AddSymbol(name, string_section_end, curr_addr,
-                                curr_sym->st_size)) {
+                                curr_sym.st_size)) {
           return false;
         }
         prev = curr;
@@ -915,7 +938,7 @@ class ElfReaderImpl {
         //
         // This happens within glibc, e.g. __read_nocancel is nested
         // "inside" __read. Ignore "inner" symbol.
-        DCHECK_LE(curr_addr + curr_sym->st_size, prev_addr + prev_sym->st_size);
+        DCHECK_LE(curr_addr + curr_sym.st_size, prev_addr + prev_sym.st_size);
       }
     }
     return true;
@@ -927,8 +950,8 @@ class ElfReaderImpl {
     for (SymbolIterator<ElfArch> it(this, section_type); !it.done();
          it.Next()) {
       const char* name = it.GetSymbolName();
-      if (name == nullptr) continue;
-      const typename ElfArch::Sym* sym = it.GetSymbol();
+      typename ElfArch::Sym sym;
+      if (name == nullptr || !it.GetSymbol(&sym)) continue;
 
       // Add a PLT symbol in addition to the main undefined symbol.
       // Only do this for SHT_DYNSYM, because PLT symbols are dynamic.
@@ -965,12 +988,11 @@ class ElfReaderImpl {
         }
       }
       if (!sink->filter ||
-          sink->filter(name, sym->st_value, sym->st_size, ElfArch::Bind(sym),
-                       ElfArch::Type(sym), sym->st_shndx)) {
-        typename ElfArch::Sym symbol = *sym;
-        AdjustSymbolValue(&symbol);
-        sink->AddSymbol(name, symbol.st_value, symbol.st_size,
-                        ElfArch::Bind(sym), ElfArch::Type(sym), sym->st_shndx);
+          sink->filter(name, sym.st_value, sym.st_size, ElfArch::Bind(sym),
+                       ElfArch::Type(sym), sym.st_shndx)) {
+        AdjustSymbolValue(sym);
+        sink->AddSymbol(name, sym.st_value, sym.st_size, ElfArch::Bind(sym),
+                        ElfArch::Type(sym), sym.st_shndx);
       }
     }
   }
@@ -1010,11 +1032,6 @@ class ElfReaderImpl {
         GetSectionInfoByName(kElfPLTRelSectionName, &rel_section_info);
     const char* rela_section =
         GetSectionInfoByName(kElfPLTRelaSectionName, &rela_section_info);
-
-    const typename ElfArch::Rel* rel =
-        reinterpret_cast<const typename ElfArch::Rel*>(rel_section);
-    const typename ElfArch::Rela* rela =
-        reinterpret_cast<const typename ElfArch::Rela*>(rela_section);
 
     if (!rel_section && !rela_section) {
       LOG(ERROR) << "Could not find either " << kElfPLTRelSectionName << " or "
@@ -1066,8 +1083,12 @@ class ElfReaderImpl {
 
     for (size_t i = 0; i < section_size / entry_size; ++i) {
       // Determine symbol index from the |r_info| field.
-      int sym_index =
-          ElfArch::r_sym(rel_section ? rel[i].r_info : rela[i].r_info);
+      const char* const entry =
+          (rel_section ? rel_section : rela_section) + i * entry_size;
+      int sym_index = ElfArch::r_sym(
+          rel_section
+              ? base::UnalignedLoad<typename ElfArch::Rel>(entry).r_info
+              : base::UnalignedLoad<typename ElfArch::Rela>(entry).r_info);
       if (sym_index >= symbols_plt_offsets_.size()) {
         LOG(ERROR) << "Relocation table references symbol with index "
                    << sym_index << " but only " << symbols_plt_offsets_.size()
@@ -1282,8 +1303,8 @@ class ElfReaderImpl {
   uint64_t GetSectionHeaderOffset() { return header_.e_shoff; }
 
  private:
-  typedef std::vector<std::pair<uint64_t, const typename ElfArch::Sym*>>
-      AddrToSymMap;
+  // (address, index) pairs of the symbols of a symbol section.
+  typedef std::vector<std::pair<uint64_t, int>> AddrToSymMap;
 
   static bool AddrToSymSorter(const typename AddrToSymMap::value_type& lhs,
                               const typename AddrToSymMap::value_type& rhs) {
@@ -1433,8 +1454,7 @@ class ElfReaderImpl {
     // sh_link should be < num sections.
     if (shdr.sh_link < 0 || shdr.sh_link >= num_shdr) return false;
 
-    // An SHT_SYMTAB section should be at least word-aligned -- we are going
-    // to create ElfArch::Sym pointers into it.
+    // An SHT_SYMTAB section should be at least word-aligned.
     if (shdr.sh_type == SHT_SYMTAB &&
         (shdr.sh_offset & (sizeof(typename ElfArch::Word) - 1)) != 0) {
       return false;
@@ -1570,14 +1590,14 @@ class ElfReaderImpl {
     return false;
   }
 
-  void AdjustSymbolValue(typename ElfArch::Sym* sym) {
+  void AdjustSymbolValue(typename ElfArch::Sym& sym) {
     switch (header_.e_machine) {
       case EM_ARM:
         // For ARM architecture, if the LSB of the function symbol offset is
         // set, it indicates a Thumb function.  This bit should not be taken
         // literally. Clear it.
         if (ElfArch::Type(sym) == STT_FUNC)
-          sym->st_value = AdjustARMThumbSymbolValue(sym->st_value);
+          sym.st_value = AdjustARMThumbSymbolValue(sym.st_value);
         break;
       case EM_386:
         // No adjustment needed for Intel x86 architecture.  However, explicitly
@@ -2022,22 +2042,22 @@ std::string ElfReader::GetBuildId() {
 
     const char* c_note_end = c_note + size;
     while (c_note + kNoteHeaderSize < c_note_end) {
-      const auto* note = reinterpret_cast<const ElfW(Nhdr)*>(c_note);
-      if (kNoteHeaderSize + static_cast<uint64_t>(note->n_namesz) +
-              note->n_descsz >
+      const auto note = base::UnalignedLoad<ElfW(Nhdr)>(c_note);
+      if (kNoteHeaderSize + static_cast<uint64_t>(note.n_namesz) +
+              note.n_descsz >
           static_cast<size_t>(c_note_end - c_note)) {
         break;
       }
       // Name immediately follows the note.
       const char* note_name = c_note + kNoteHeaderSize;
-      if (kNoteHeaderSize < size && note->n_type == NT_GNU_BUILD_ID &&
-          note->n_namesz == 4 && memcmp(note_name, "GNU\0", 4) == 0) {
-        if (note->n_descsz <= 64) {
-          std::string build_id(static_cast<size_t>(note->n_descsz) * 2, '0');
+      if (kNoteHeaderSize < size && note.n_type == NT_GNU_BUILD_ID &&
+          note.n_namesz == 4 && memcmp(note_name, "GNU\0", 4) == 0) {
+        if (note.n_descsz <= 64) {
+          std::string build_id(static_cast<size_t>(note.n_descsz) * 2, '0');
           const char hexdigits[] = "0123456789abcdef";
           // Note data follows name.
-          const char* note_desc = note_name + note->n_namesz;
-          for (size_t i = 0; i < note->n_descsz; i++) {
+          const char* note_desc = note_name + note.n_namesz;
+          for (size_t i = 0; i < note.n_descsz; i++) {
             build_id[i * 2] = hexdigits[(note_desc[i]) >> 4];
             build_id[i * 2 + 1] = hexdigits[note_desc[i] & 0x0f];
           }
@@ -2047,8 +2067,8 @@ std::string ElfReader::GetBuildId() {
 
       // There could be multiple ELF notes in the .note section.
       // Advance to the next note.
-      c_note += kNoteHeaderSize + round_up_to_4(note->n_namesz) +
-                round_up_to_4(note->n_descsz);
+      c_note += kNoteHeaderSize + round_up_to_4(note.n_namesz) +
+                round_up_to_4(note.n_descsz);
     }
   }
 

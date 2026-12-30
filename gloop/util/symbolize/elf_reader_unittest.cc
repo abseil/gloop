@@ -316,6 +316,170 @@ TEST(ElfReader, StaticExecutableWithoutDynsymDoesNotLog) {
   unlink(path.c_str());
 }
 
+// Returns the bytes of `value`.
+template <typename T>
+std::string BytesOf(const T& value) {
+  return std::string(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+TEST(ElfReader, ReadsMisalignedStructures) {
+  // Build a 64-bit ELF file whose .symtab, .dynsym and .rela.plt sections
+  // start 4 bytes past a multiple of 8 (the alignment of Elf64_Sym and
+  // Elf64_Rela), and whose build ID note starts 2 bytes past a multiple of 4
+  // (the alignment of Elf64_Nhdr). The file has no program headers, so that
+  // ElfReader visits .dynsym, and is for x86_64, so that ElfReader reads its
+  // PLT relocations.
+  enum : Elf64_Half {
+    kText = 1,
+    kSymTab,
+    kStrTab,
+    kNote,
+    kDynSym,
+    kDynStr,
+    kPlt,
+    kRelaPlt,
+    kShStrTab,
+  };
+  std::string file(sizeof(Elf64_Ehdr), '\0');
+  std::vector<Elf64_Shdr> shdrs(1);  // Section 0 is all zeros.
+  std::string shstrtab(1, '\0');
+  // Appends section `index`, starting `misalignment` bytes past a multiple of
+  // 8.
+  auto add_section = [&](Elf64_Half index, absl::string_view name,
+                         Elf64_Word type, absl::string_view contents,
+                         size_t misalignment) {
+    CHECK_EQ(shdrs.size(), index);
+    Elf64_Shdr& shdr = shdrs.emplace_back();
+    shdr.sh_name = shstrtab.size();
+    absl::StrAppend(&shstrtab, name, absl::string_view("\0", 1));
+    shdr.sh_type = type;
+    shdr.sh_offset = (file.size() + 7) / 8 * 8 + misalignment;
+    shdr.sh_size = contents.size();
+    shdr.sh_addralign = 1;
+    file.resize(shdr.sh_offset);
+    file.append(contents);
+  };
+  auto symbol = [](Elf64_Word name, Elf64_Half shndx, Elf64_Addr value,
+                   Elf64_Xword size) {
+    Elf64_Sym sym = {};
+    sym.st_name = name;
+    sym.st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
+    sym.st_shndx = shndx;
+    sym.st_value = value;
+    sym.st_size = size;
+    return BytesOf(sym);
+  };
+
+  add_section(kText, ".text", SHT_PROGBITS, std::string(0x30, '\0'), 0);
+  // Load .text at its file offset, so that symbols load at their st_value.
+  const uint64_t text_addr = shdrs[kText].sh_offset;
+  shdrs[kText].sh_addr = text_addr;
+  shdrs[kText].sh_flags = SHF_ALLOC | SHF_EXECINSTR;
+  add_section(
+      kSymTab, ".symtab", SHT_SYMTAB,
+      absl::StrCat(BytesOf(Elf64_Sym{}), symbol(1, kText, text_addr, 0x10),
+                   symbol(5, kText, text_addr + 0x10, 0x20)),
+      4);
+  shdrs[kSymTab].sh_link = kStrTab;
+  shdrs[kSymTab].sh_entsize = sizeof(Elf64_Sym);
+  add_section(kStrTab, ".strtab", SHT_STRTAB,
+              absl::string_view("\0foo\0bar\0", 9), 0);
+  Elf64_Nhdr nhdr = {};
+  nhdr.n_namesz = 4;
+  nhdr.n_descsz = 4;
+  nhdr.n_type = NT_GNU_BUILD_ID;
+  add_section(kNote, ".note.gnu.build-id", SHT_NOTE,
+              absl::StrCat(BytesOf(nhdr),
+                           absl::string_view("GNU\0\x01\x23\x45\x67", 8)),
+              2);
+  add_section(kDynSym, ".dynsym", SHT_DYNSYM,
+              absl::StrCat(BytesOf(Elf64_Sym{}), symbol(1, SHN_UNDEF, 0, 0)),
+              4);
+  shdrs[kDynSym].sh_link = kDynStr;
+  shdrs[kDynSym].sh_entsize = sizeof(Elf64_Sym);
+  add_section(kDynStr, ".dynstr", SHT_STRTAB, absl::string_view("\0puts\0", 6),
+              0);
+  // PLT0 and the PLT entry of "puts", 16 bytes each on x86_64.
+  add_section(kPlt, ".plt", SHT_PROGBITS, std::string(32, '\0'), 0);
+  shdrs[kPlt].sh_addr = 0x2000;
+  shdrs[kPlt].sh_flags = SHF_ALLOC | SHF_EXECINSTR;
+  Elf64_Rela rela = {};
+  rela.r_info = ELF64_R_INFO(1, R_X86_64_JUMP_SLOT);
+  add_section(kRelaPlt, ".rela.plt", SHT_RELA, BytesOf(rela), 4);
+  shdrs[kRelaPlt].sh_link = kDynSym;
+  shdrs[kRelaPlt].sh_entsize = sizeof(Elf64_Rela);
+  add_section(kShStrTab, ".shstrtab", SHT_STRTAB, "", 0);
+  shdrs[kShStrTab].sh_size = shstrtab.size();
+  file.append(shstrtab);
+
+  Elf64_Ehdr ehdr = {};
+  memcpy(ehdr.e_ident, ELFMAG, SELFMAG);
+  ehdr.e_ident[EI_CLASS] = ELFCLASS64;
+  ehdr.e_ident[EI_DATA] =
+      (__BYTE_ORDER == __BIG_ENDIAN) ? ELFDATA2MSB : ELFDATA2LSB;
+  ehdr.e_ident[EI_VERSION] = EV_CURRENT;
+  ehdr.e_type = ET_DYN;
+  ehdr.e_machine = EM_X86_64;
+  ehdr.e_version = EV_CURRENT;
+  ehdr.e_shoff = (file.size() + 7) / 8 * 8;
+  ehdr.e_ehsize = sizeof(Elf64_Ehdr);
+  ehdr.e_shentsize = sizeof(Elf64_Shdr);
+  ehdr.e_shnum = shdrs.size();
+  ehdr.e_shstrndx = kShStrTab;
+  file.resize(ehdr.e_shoff);
+  for (const Elf64_Shdr& shdr : shdrs) file.append(BytesOf(shdr));
+  file.replace(0, sizeof(ehdr), BytesOf(ehdr));
+
+  std::string path =
+      absl::StrCat(testing::TempDir(), "elf_reader_misaligned_XXXXXX");
+  const int fd = mkstemp(path.data());
+  ASSERT_NE(fd, -1) << base::StrError(errno);
+  ASSERT_EQ(write(fd, file.data(), file.size()),
+            static_cast<ssize_t>(file.size()));
+  ASSERT_EQ(close(fd), 0);
+
+  absl::SetFlag(&FLAGS_elfreader_process_dynsyms, true);
+  ElfReader reader(path);
+  ASSERT_TRUE(reader.IsElf64File());
+
+  using MapSymbol = std::tuple<std::string, uint64_t, uint64_t>;
+  std::unique_ptr<SymbolMap> symbol_map(SymbolMap::GetEmpty());
+  reader.AddSymbols(symbol_map.get(), 0, 0, 0);
+  std::vector<MapSymbol> map_symbols;
+  std::unique_ptr<SymbolMap::Iterator> it(symbol_map->GetIterator());
+  for (; !it->done(); it->Next()) {
+    map_symbols.emplace_back(it->name(), it->start(), it->size());
+  }
+  EXPECT_THAT(map_symbols,
+              testing::ElementsAre(MapSymbol{"foo", text_addr, 0x10},
+                                   MapSymbol{"bar", text_addr + 0x10, 0x20}));
+
+  using VisitedSymbol = std::tuple<std::string, uint64_t, uint64_t, int>;
+  class Sink : public ElfReader::SymbolSink {
+   public:
+    void AddSymbol(const char* name, uint64_t address, uint64_t size,
+                   int binding, int type, int section) override {
+      symbols_.emplace_back(name, address, size, section);
+    }
+    const std::vector<VisitedSymbol>& symbols() const { return symbols_; }
+
+   private:
+    std::vector<VisitedSymbol> symbols_;
+  };
+  Sink sink;
+  reader.VisitSymbols(&sink);
+  EXPECT_THAT(
+      sink.symbols(),
+      UnorderedElementsAre(VisitedSymbol{"foo", text_addr, 0x10, kText},
+                           VisitedSymbol{"bar", text_addr + 0x10, 0x20, kText},
+                           VisitedSymbol{"puts", 0, 0, SHN_UNDEF},
+                           VisitedSymbol{"puts@plt", 0x2010, 16, kPlt}));
+
+  EXPECT_EQ(reader.GetBuildId(), "01234567");
+
+  unlink(path.c_str());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
