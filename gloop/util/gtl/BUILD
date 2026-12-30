@@ -341,6 +341,8 @@ cc_library(
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:cord",
+        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/types:span",
     ],
 )
@@ -349,14 +351,18 @@ cc_test(
     name = "interval_set_unittest",
     size = "medium",
     srcs = ["interval_set_unittest.cc"],
+    malloc = "//gloop:malloc",
     deps = [
         ":interval",
         ":interval_set",
         "//gloop:gloop_test_main",
+        "//gloop/util/intops",
         "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/base:config",
         "@abseil-cpp//absl/container:container_memory",
         "@abseil-cpp//absl/hash:hash_testing",
         "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/random",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:cord",
@@ -365,6 +371,7 @@ cc_test(
         "@fuzztest//fuzztest",
         "@google_benchmark//:benchmark",
         "@googletest//:gtest",
+        "@tcmalloc//tcmalloc:malloc_hook",
     ],
 )
 
