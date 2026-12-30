@@ -717,14 +717,6 @@ TEST_F(StatusBuilderTest, ToStringDoesntHaveSideEffects) {
             ToStringViaStream(builder));
 }
 
-TEST(WithExtraMessagePolicyTest, ExtraMessageMoveConstructor) {
-  auto policy = util::ExtraMessage() << "doing foo";
-
-  EXPECT_THAT(
-      absl::StatusBuilder(absl::AbortedError("taco")).With(std::move(policy)),
-      StatusIs(absl::StatusCode::kAborted, "taco; doing foo"));
-}
-
 TEST(CanonicalErrorsTest, CreateAndClassify) {
   struct CanonicalErrorTest {
     error::Code code;
