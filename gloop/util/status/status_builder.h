@@ -154,65 +154,9 @@ StatusBuilder UnimplementedErrorBuilder(
 StatusBuilder UnknownErrorBuilder(
     absl::SourceLocation location = absl::SourceLocation::current());
 
-// StatusBuilder policy to append an extra message to the original status.
-//
-// This is most useful with adaptors such as util::TaskReturn that otherwise
-// would prevent use of operator<<.  For example:
-//
-//   ABSL_RETURN_IF_ERROR(foo(val))
-//       .With(util::ExtraMessage("when calling foo()"))
-//       .With(util::TaskReturn(task));
-//
-// or
-//
-//   ABSL_RETURN_IF_ERROR(foo(val))
-//       .With(util::ExtraMessage() << "val: " << val)
-//       .With(util::TaskReturn(task));
-//
-// Note in the above example, the ABSL_RETURN_IF_ERROR macro ensures the
-// ExtraMessage expression is evaluated only in the error case, so efficiency of
-// constructing the message is not a concern in the success case.
-class ExtraMessage {
- public:
-  ExtraMessage() : ExtraMessage(std::string()) {}
-  explicit ExtraMessage(std::string msg)
-      : msg_(std::move(msg)), stream_(msg_) {}
-
-  ExtraMessage(
-      ExtraMessage&& other) noexcept  // strings::OStringStream is stateless
-                                      // so we can simply move over the message.
-      : ExtraMessage(std::move(other.msg_)) {}
-
-  // Appends to the extra message that will be added to the original status.  By
-  // default, the extra message is added to the original message as if by
-  // `util::Annotate`, which includes a convenience separator between the
-  // original message and the enriched one.
-  template <typename T>
-  ExtraMessage& operator<<(const T& value) & {
-    stream_ << value;
-    return *this;
-  }
-
-  // As above, preserving the rvalue-ness of the ExtraMessage object.
-  template <typename T>
-  ExtraMessage&& operator<<(const T& value) && {
-    *this << value;
-    return std::move(*this);
-  }
-
-  // Appends to the extra message that will be added to the original status.  By
-  // default, the extra message is added to the original message as if by
-  // `util::Annotate`, which includes a convenience separator between the
-  // original message and the enriched one.
-  StatusBuilder operator()(StatusBuilder builder) const {
-    builder << msg_;
-    return builder;
-  }
-
- private:
-  std::string msg_;
-  absl::status_internal::Stream stream_;
-};
+using ExtraMessage
+    [[deprecated("Use absl::ExtraMessage")]] ABSL_REFACTOR_INLINE =
+        absl::ExtraMessage;
 
 // Creates a `StatusBuilder` from an enum code and its associated `ErrorSpace`.
 // If logging is enabled, it will use `location` as the location from which the
