@@ -237,12 +237,12 @@ TEST(PortTest, TestSNPrintf) {
 
 // Test that code that should compile with ABSL_ATTRIBUTE_NONNULL actually
 // will.
-void Arg2MayBeNull(int* arg1, int* arg2) ABSL_ATTRIBUTE_NONNULL(1);
+ABSL_ATTRIBUTE_NONNULL(1) void Arg2MayBeNull(int* arg1, int* arg2);
 void Arg2MayBeNull(int* arg1, int* arg2) {}
-void NoArgsMayBeNull(int* arg1, int* arg2, int arg3) ABSL_ATTRIBUTE_NONNULL();
+ABSL_ATTRIBUTE_NONNULL() void NoArgsMayBeNull(int* arg1, int* arg2, int arg3);
 void NoArgsMayBeNull(int* arg1, int* arg2, int arg3) {}
 struct Foo {
-  void Arg2MayBeNull(int* arg1, int* arg2) ABSL_ATTRIBUTE_NONNULL(2) {}
+  ABSL_ATTRIBUTE_NONNULL(2) void Arg2MayBeNull(int* arg1, int* arg2) {}
 };
 TEST(PortTest, TestAttributeNonnull) {
   int num;
