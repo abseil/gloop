@@ -618,7 +618,7 @@ class ReffedPtrAssignTest : public testing::Test {
   };
 
   template <typename T>
-  static reffed_ptr<T> MakeReffed(T* p) ABSL_ATTRIBUTE_NOINLINE;
+  ABSL_ATTRIBUTE_NOINLINE static reffed_ptr<T> MakeReffed(T* p);
 };
 
 template <typename T>
