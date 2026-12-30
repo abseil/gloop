@@ -161,7 +161,7 @@ static std::string* g_stacktrace;
 static jmp_buf g_jmp_buf;
 
 [[noreturn]] static void NoReturnFunc();
-static void FuncToCallNoReturnFunc() ABSL_ATTRIBUTE_NOINLINE;
+ABSL_ATTRIBUTE_NOINLINE static void FuncToCallNoReturnFunc();
 
 static void NoReturnFunc() {
   g_stacktrace = new std::string(util::GetSymbolizedStackTraceAsString(100));
