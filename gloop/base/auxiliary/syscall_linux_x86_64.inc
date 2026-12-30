@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
-
 /* Only #included by gloop/base/linux_syscall_support.h */
 // IWYU pragma: private, include "gloop/base/linux_syscall_support.h"
 

@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
-
 // IWYU pragma: private, include "gloop/concurrent/percpu/vcpu_counter.h"
 #ifndef THIRD_PARTY_GLOOP_CONCURRENT_PERCPU_VCPU_COUNTER_EMULATED_H_
 #define THIRD_PARTY_GLOOP_CONCURRENT_PERCPU_VCPU_COUNTER_EMULATED_H_

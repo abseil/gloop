@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-
-
 // Rseq critical section functions.
 
 #ifndef __aarch64__
