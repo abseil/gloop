@@ -666,8 +666,4 @@ google::protobuf::bridge::MessageSet MakePayloadsSet(const absl::Status& s) {
   return message_set_obj;
 }
 
-absl::Cord InternalGetMessageSetPayloadString(const absl::Status& s) {
-  return s.GetPayload(status_internal::kMessageSetUrl).value_or(absl::Cord());
-}
-
 }  // namespace util

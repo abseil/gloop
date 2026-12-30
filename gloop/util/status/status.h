@@ -120,11 +120,7 @@ inline const ::util::ErrorSpace* GetErrorSpace(
 // Protocol object that can hold a serialized Status object
 class StatusProto;
 
-#ifndef SWIG
-// task.swig redefined this routine so that MessageSet conversion to proto
-// happens on Python side.
 void SaveStatusToProto(const absl::Status& s, util::StatusProto* proto);
-#endif
 // To be used only from SWIG.
 void InternalSaveStatusToProto(const absl::Status& s, util::StatusProto* proto);
 
@@ -212,7 +208,7 @@ absl::Status MakeStatus(
 //
 // New APIs should use the canonical error space and construct the status using
 // either absl::OkStatus() or one of the canonical status constructors in
-// //depot///gloop/util/task/canonical_errors.h.
+// "absl/status/status.h".
 //
 // REQUIRES: space != nullptr
 absl::Status MakeStatus(
@@ -575,11 +571,6 @@ inline MessageSetExtension GetPayload(const absl::Status& s) {
       s, MessageSetExtension::message_set_extension);
 }
 
-// These symbols conflict with versions declared/defined in task.swig, causing
-// swig to get confused (caught by pywrap_task_test). Prevent it from seeing
-// them.
-#ifndef SWIG
-
 // MakePayloadsSet()
 //
 // Makes a new `MessageSet` object out of an absl::Status' payloads, attaching
@@ -587,10 +578,6 @@ inline MessageSetExtension GetPayload(const absl::Status& s) {
 // you should check the presence of any such payload by invoking HasPayload with
 // the same argument. Otherwise this call will lead to crash.
 google::protobuf::bridge::MessageSet MakePayloadsSet(const absl::Status& s);
-
-absl::Cord InternalGetMessageSetPayloadString(const absl::Status& s);
-
-#endif
 
 }  // namespace util
 
