@@ -115,7 +115,6 @@ cc_library(
     deps = [
         ":task",
         "//gloop:enforce_gloop_support",
-        "//gloop/base:context",
         "//gloop/thread",
         "//gloop/thread:config",
         "//gloop/thread/fiber",
