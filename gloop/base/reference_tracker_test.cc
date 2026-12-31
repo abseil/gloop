@@ -51,8 +51,8 @@ TEST(ReferenceTrackerTest, UnrefNoOwner) {
   EXPECT_DEATH(t.Unref(&owner), "No ref from");
 }
 
-static void ABSL_ATTRIBUTE_NOINLINE
-CallReferenceTrackerRef(ReferenceTracker* t) {
+ABSL_ATTRIBUTE_NOINLINE static void CallReferenceTrackerRef(
+    ReferenceTracker* t) {
   int owner;
   t->Ref(&owner);
 }

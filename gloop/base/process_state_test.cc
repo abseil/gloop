@@ -532,7 +532,7 @@ namespace {
 
 // Tests of crash messages from FailureSignalHandler.
 
-void ABSL_ATTRIBUTE_NOINLINE Crash() {
+ABSL_ATTRIBUTE_NOINLINE void Crash() {
   volatile int* ip = nullptr;
   LOG(INFO) << "Crash and burn!";
   ip[1] = 42;  // Generate SIGSEGV.

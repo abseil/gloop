@@ -608,15 +608,16 @@ void SpinlockCrossCpuTest(PerCpuSpinLock* locks, std::vector<int>* counters,
       {GTEST_FLAG_GET(random_seed) + PerCpuTest::TestThreadIndex()}));
   int ncpus = NumCPUs();
   struct Helper {
-    static void Local(PerCpuSpinLock* locks,
-                      std::vector<int>* counters) ABSL_ATTRIBUTE_NOINLINE {
+    ABSL_ATTRIBUTE_NOINLINE static void Local(PerCpuSpinLock* locks,
+                                              std::vector<int>* counters) {
       int cpu = locks->Lock();
       (*counters)[cpu]++;
       locks->Unlock(cpu);
     }
 
-    static void Remote(PerCpuSpinLock* locks, std::vector<int>* counters,
-                       int cpu) ABSL_ATTRIBUTE_NOINLINE {
+    ABSL_ATTRIBUTE_NOINLINE static void Remote(PerCpuSpinLock* locks,
+                                               std::vector<int>* counters,
+                                               int cpu) {
       locks->LockOn(cpu);
       (*counters)[cpu]++;
       locks->UnlockOn(cpu);

@@ -68,7 +68,7 @@ inline void AlwaysInline() ABSL_ATTRIBUTE_ALWAYS_INLINE;
 inline void AlwaysInline() {}
 TEST(PortTest, TestAlwaysInline) { AlwaysInline(); }
 
-void Noinline() ABSL_ATTRIBUTE_NOINLINE;
+ABSL_ATTRIBUTE_NOINLINE void Noinline();
 void Noinline() {}
 TEST(PortTest, TestNoinline) { Noinline(); }
 
