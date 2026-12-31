@@ -48,8 +48,6 @@
 #ifndef THIRD_PARTY_GLOOP_UTIL_TASK_SYNC_TASK_H_
 #define THIRD_PARTY_GLOOP_UTIL_TASK_SYNC_TASK_H_
 
-#include <optional>
-
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/time/time.h"
@@ -103,12 +101,12 @@ class SyncTask {
 #endif
 
   // REQUIRES: in the DONE state.
-  ~SyncTask() {}  // not = default; due to SWIG
+  ~SyncTask() { state_.~State(); }
 
   // Return the internal task object.  This can be
   // passed to the asynchronous call, which is responsible
   // for calling Task::Return at some point in the future.
-  Task* task() const { return &state_->task; }
+  Task* task() const { return &state_.task; }
 
   // Return the status object for this sync task.
   // REQUIRES: IsDone() is true
@@ -120,7 +118,7 @@ class SyncTask {
 #if THREAD_HAVE_FIBER
   // When using this, use status() above once OnDone() is selected to get the
   // final task status.
-  thread::Case OnDone() const { return state_->done.OnEvent(); }
+  thread::Case OnDone() const { return state_.done.OnEvent(); }
 #endif
 
   // Block until IsDone() is true.  Supports fiber cancellation, Cancel()
@@ -211,9 +209,10 @@ class SyncTask {
     NotificationType done;
     mutable Task task;
   };
+  union {
+    State state_;
+  };
 #endif
-  // state_ is always populated, but is optional to allow reset.
-  std::optional<State> state_;
 };
 
 }  // namespace util
