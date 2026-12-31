@@ -500,7 +500,7 @@ inline void InlinedBitVector<NBITS>::SetBits(size_t start, size_t end) {
     a[start_word] |= (start_word_mask & end_word_mask);
   } else {
     a[start_word] |= start_word_mask;
-    for (int i = start_word + 1; i < end_word; ++i) {
+    for (size_t i = start_word + 1; i < end_word; ++i) {
       a[i] = ~(0u);
     }
     if (end_word_bit_index != 0) {
@@ -532,7 +532,7 @@ inline void InlinedBitVector<NBITS>::ClearBits(size_t start, size_t end) {
     a[start_word] &= (start_word_mask | end_word_mask);
   } else {
     a[start_word] &= start_word_mask;
-    for (int i = start_word + 1; i < end_word; ++i) {
+    for (size_t i = start_word + 1; i < end_word; ++i) {
       a[i] = 0;
     }
     if (end_word_bit_index != 0) {
@@ -584,8 +584,8 @@ void InlinedBitVector<NBITS>::Union(const InlinedBitVector<OtherN>& other) {
   if (ABSL_PREDICT_FALSE(other.size() > size())) resize(other.size());
   uint32_t* my_words = mutable_words();
   const uint32_t* other_words = other.words();
-  const int n_words = other.num_words();
-  for (int i = 0; i < n_words; ++i) {
+  const size_t n_words = other.num_words();
+  for (size_t i = 0; i < n_words; ++i) {
     my_words[i] |= other_words[i];
   }
   DCHECK(Invariants());
@@ -598,11 +598,11 @@ void InlinedBitVector<NBITS>::Intersection(
   const size_t my_num_words = num_words();
   uint32_t* my_words = mutable_words();
   const uint32_t* other_words = other.words();
-  int n_words = std::min(my_num_words, other.num_words());
-  for (int i = 0; i < n_words; ++i) {
+  const size_t n_words = std::min(my_num_words, other.num_words());
+  for (size_t i = 0; i < n_words; ++i) {
     my_words[i] &= other_words[i];
   }
-  for (int i = n_words; i < my_num_words; ++i) {
+  for (size_t i = n_words; i < my_num_words; ++i) {
     my_words[i] = 0;
   }
   DCHECK(Invariants());
@@ -614,8 +614,8 @@ bool InlinedBitVector<NBITS>::IsIntersectionNonEmpty(
     const InlinedBitVector<OtherN>& other) const {
   const uint32_t* my_words = words();
   const uint32_t* other_words = other.words();
-  int n_words = std::min(num_words(), other.num_words());
-  for (int i = 0; i < n_words; ++i) {
+  const size_t n_words = std::min(num_words(), other.num_words());
+  for (size_t i = 0; i < n_words; ++i) {
     if ((my_words[i] & other_words[i]) != 0) {
       return true;
     }
@@ -629,8 +629,8 @@ void InlinedBitVector<NBITS>::Difference(
     const InlinedBitVector<OtherN>& other) {
   uint32_t* my_words = mutable_words();
   const uint32_t* other_words = other.words();
-  int n_words = std::min(num_words(), other.num_words());
-  for (int i = 0; i < n_words; ++i) {
+  const size_t n_words = std::min(num_words(), other.num_words());
+  for (size_t i = 0; i < n_words; ++i) {
     my_words[i] &= ~other_words[i];
   }
   DCHECK(Invariants());
