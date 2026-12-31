@@ -533,17 +533,13 @@ inline bool HasPayloadWithType(const absl::Status& s) {
 
 // GetPayload()
 //
-// Returns a copy of a payload object with type MessageSetExtension. The second
+// Returns a copy of a payload object extending proto2's MessageSet. The second
 // argument specifies the ExtensionIdentifier. Before calling GetPayload, you
 // should check the presence of the payload with this type by invoking
 // HasPayloadWithType with the same arguments. Otherwise this call will lead to
 // crash in case if payload if absent.
-template <typename MessageSetExtension, typename ExtensionIdentifier>
-inline MessageSetExtension GetPayload(const absl::Status& s,
-                                      const ExtensionIdentifier& id) {
-  static_assert(!std::is_reference<MessageSetExtension>::value,
-                "MessageSetExtension cannot be a reference");
-
+template <typename ExtensionIdentifier>
+inline auto GetPayload(const absl::Status& s, const ExtensionIdentifier& id) {
   auto message_set_payload = s.GetPayload(status_internal::kMessageSetUrl);
 
   ABSL_INTERNAL_CHECK(
@@ -554,6 +550,20 @@ inline MessageSetExtension GetPayload(const absl::Status& s,
   (void)message_set_obj.ParsePartialFromString(*message_set_payload);
   return message_set_obj.GetExtension(id);
 }
+
+// SWIG compilation fails if the following overload is present.
+#ifndef SWIG
+
+template <typename MessageSetExtension, typename ExtensionIdentifier,
+          std::enable_if_t<!std::is_reference_v<MessageSetExtension>, int> = 0>
+[[deprecated("Use GetPayload(s, id) without the explicit type argument.")]]
+ABSL_REFACTOR_INLINE inline MessageSetExtension GetPayload(
+    const absl::Status& s, const ExtensionIdentifier& id) {
+  // Resolves to the single-template-parameter overload above.
+  return util::GetPayload(s, id);
+}
+
+#endif  // SWIG
 
 // Returns a copy of a payload object with type MessageSetExtension. An
 // extension id is expected to be accessible as
@@ -567,8 +577,7 @@ template <typename MessageSetExtension>
 inline MessageSetExtension GetPayload(const absl::Status& s) {
   static_assert(!std::is_reference<MessageSetExtension>::value,
                 "MessageSetExtension cannot be a reference");
-  return ::util::GetPayload<MessageSetExtension>(
-      s, MessageSetExtension::message_set_extension);
+  return util::GetPayload(s, MessageSetExtension::message_set_extension);
 }
 
 // MakePayloadsSet()
