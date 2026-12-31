@@ -24,7 +24,6 @@
 #include "absl/status/status.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
-#include "gloop/base/context.h"
 #include "gloop/thread/config.h"
 #include "gloop/thread/executor.h"
 #include "gloop/util/task/task.h"
@@ -40,12 +39,6 @@ namespace util {
 SyncTask::SyncTask(thread::Executor* absl_nonnull executor,
                    google::protobuf::Arena* absl_nullable arena) {
   state_.emplace(executor, arena);
-}
-
-SyncTask::SyncTask(WithBackgroundContextType, thread::Executor* executor,
-                   google::protobuf::Arena* arena) {
-  state_.emplace(executor, arena);
-  task()->set_context(base::BackgroundContext());
 }
 
 bool SyncTask::IsDone() const { return state_->done.HasBeenNotified(); }

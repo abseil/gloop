@@ -75,28 +75,16 @@ class SyncTask {
   // Create a new SyncTask in the ACTIVE state.
   // If the `executor` argument is provided, use that executor as the task's
   // executor. `executor` must not be nullptr. If the `arena` argument is
-  // provided, it is passed to the constructor of the util::Task.
+  // provided, it is passed to the constructor of the util::Task. Captures a
+  // copy of the current thread's `base::Context` (as does `Reset()`); to use
+  // `base::BackgroundContext()` instead, call
+  // `task()->set_context(base::BackgroundContext())` (or construct under
+  // `base::WithContext`).
   explicit SyncTask(thread::Executor* absl_nonnull executor =
                         thread::Executor::DefaultExecutor(),
                     google::protobuf::Arena* absl_nullable arena = nullptr);
 
 #ifndef SWIG
-  // Typed argument for using background context. See below.
-  struct WithBackgroundContextType {};
-  static inline constexpr WithBackgroundContextType kWithBackgroundContext = {};
-
-  // Overloaded constructor to create a SyncTask with a background context.
-  // The default constructor captures a copy of the current thread's context
-  // through its internal util::Task object, but an application may want to use
-  // the default background context for long running SyncTask() instances, to
-  // prevent long lived traces.
-  // For example:
-  //   `SyncTask sync_task(SyncTask::kWithBackgroundContext, ...)`
-  explicit SyncTask(
-      WithBackgroundContextType,
-      thread::Executor* executor = thread::Executor::DefaultExecutor(),
-      google::protobuf::Arena* arena = nullptr);
-
   // This type is neither copyable nor movable.
   SyncTask(const SyncTask&) = delete;
   SyncTask& operator=(const SyncTask&) = delete;

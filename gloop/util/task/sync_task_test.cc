@@ -298,7 +298,8 @@ TEST(SyncTaskContextTest, InherritsCurrentContext) {
 }
 
 TEST(SyncTaskContextTest, UsesBackgroundContextWhenConfigured) {
-  util::SyncTask s(util::SyncTask::kWithBackgroundContext);
+  util::SyncTask s;
+  s.task()->set_context(base::BackgroundContext());
 
   // Clean up.
   s.task()->Return();
