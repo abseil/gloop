@@ -20,6 +20,8 @@
 
 #include "gloop/util/task/sync_task.h"
 
+#include <memory>
+
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/time/clock.h"
@@ -38,17 +40,16 @@
 namespace util {
 
 SyncTask::SyncTask(thread::Executor* absl_nonnull executor,
-                   google::protobuf::Arena* absl_nullable arena) {
-  state_.emplace(executor, arena);
-}
+                   google::protobuf::Arena* absl_nullable arena)
+    : state_(executor, arena) {}
 
 SyncTask::SyncTask(WithBackgroundContextType, thread::Executor* executor,
-                   google::protobuf::Arena* arena) {
-  state_.emplace(executor, arena);
+                   google::protobuf::Arena* arena)
+    : SyncTask(executor, arena) {
   task()->set_context(base::BackgroundContext());
 }
 
-bool SyncTask::IsDone() const { return state_->done.HasBeenNotified(); }
+bool SyncTask::IsDone() const { return state_.done.HasBeenNotified(); }
 
 void SyncTask::Reset() {
   // Save a reference to the executor and arena before we destroy the task
@@ -57,7 +58,8 @@ void SyncTask::Reset() {
   google::protobuf::Arena* const arena = task()->arena();
 
   // Re-initialize in the same manner as in the constructor.
-  state_.emplace(executor, arena);
+  std::destroy_at(&state_);
+  std::construct_at(&state_, executor, arena);
 }
 
 void SyncTask::Cancel() { task()->Cancel(); }
@@ -92,19 +94,19 @@ bool SyncTask::WaitWithTimeout(absl::Duration duration) const {
 #else  // !THREAD_HAVE_FIBER
 
 // There is no cancel API if there are no fibers, so it is ignored by omission.
-void SyncTask::WaitIgnoresCancel() const { state_->done.WaitForNotification(); }
+void SyncTask::WaitIgnoresCancel() const { state_.done.WaitForNotification(); }
 
 bool SyncTask::WaitIgnoresCancelWithTimeout(absl::Duration duration) const {
   return WaitWithTimeout(duration);
 }
 
 absl::Status SyncTask::Wait() const {
-  state_->done.WaitForNotification();
+  state_.done.WaitForNotification();
   return task()->status();
 }
 
 bool SyncTask::WaitWithTimeout(absl::Duration duration) const {
-  return state_->done.WaitForNotificationWithTimeout(duration);
+  return state_.done.WaitForNotificationWithTimeout(duration);
 }
 
 #endif  // !THREAD_HAVE_FIBER
