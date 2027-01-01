@@ -27,6 +27,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/log/check.h"
@@ -587,8 +588,8 @@ static void BM_FindLongestCommonPrefixNoPredict(benchmark::State& state) {
   int index = 0;
   for (auto _ : state) {
     int rlen = random_lengths[index];
-    const absl::string_view a(&x[0], rlen);
-    const absl::string_view b(&y[0], rlen);
+    const absl::string_view a = std::string_view(x).substr(0, rlen);
+    const absl::string_view b = std::string_view(y).substr(0, rlen);
 
     int rterm = random_terms[index];
     y[rterm] = '*';
